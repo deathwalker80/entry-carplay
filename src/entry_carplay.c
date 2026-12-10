@@ -161,7 +161,7 @@ static int usage(void)
                     "[--stop-after acp|usb|iap2|net|airplay|video [--seconds N]] "
                     "[--pcap FILE] [--dump FILE] [--audio-dump DIR] [--no-audio] [--no-mic] [--fps N] [--knob-invert] "
                     "[--state DIR] [--fifo PATH|none] [--input PATH] [--acp-bus N] [--acp-addr 0xNN] "
-                    "[--width W] [--height H] [--mm W H] [--udev-hold] [--touch [--touch-panel W H]] [--knob] [--touch-probe S] [--knob-probe S] [--input-probe S] [--alsa-out PCM] [--alsa-mic PCM] [--audio-level PCM] [--mic-gain N] [--audio-test S] [--oem bmw|mini] [--vmost-watch S]\n");
+                    "[--width W] [--height H] [--mm W H] [--udev-hold] [--touch [--touch-panel W H]] [--knob] [--touch-probe S] [--knob-probe S] [--input-probe S] [--alsa-out PCM] [--alsa-mic PCM] [--audio-level PCM] [--mic-gain N] [--audio-test S] [--oem bmw|mini] [--ui DIR] [--vmost-watch S] [--car-audio] [--audio-route-test S]\n");
     return 2;
 }
 
@@ -246,7 +246,7 @@ int main(int argc, char** argv)
     static const char* steps[] = {"", "usb", "iap2", "net", "airplay", "video"};
     int scan = 0, acp_only = 0, hold = 0, probe = 0;
     const char* show = 0;
-    int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0;
+    int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0;
     struct iap2_carplay cp;
     struct stream* carkit;
     char mac[20];
@@ -293,12 +293,20 @@ int main(int argc, char** argv)
         } else if (!strcmp(a, "--audio-level") && v) {
             g_opt.audio_level = v;
             ++i;
+        } else if (!strcmp(a, "--ui") && v) {
+            g_opt.ui = v;
+            ++i;
         } else if (!strcmp(a, "--oem") && v) {
             if (strcmp(v, "bmw") && strcmp(v, "mini")) {
                 fprintf(stderr, "--oem: bmw or mini\n");
                 return 2;
             }
             g_opt.oem = v;
+            ++i;
+        } else if (!strcmp(a, "--car-audio")) {
+            g_opt.car_audio = 1;
+        } else if (!strcmp(a, "--audio-route-test") && v) {
+            route_seconds = atoi(v);
             ++i;
         } else if (!strcmp(a, "--vmost-watch") && v) {
             watch_seconds = atoi(v);
@@ -413,6 +421,8 @@ int main(int argc, char** argv)
         return display_pipe((unsigned)g_opt.width, (unsigned)g_opt.height) ? 1 : 0;
     if (watch_seconds > 0)
         return vmost_watch(watch_seconds) ? 1 : 0;
+    if (route_seconds > 0)
+        return audio_route_test(g_opt.alsa_out ? g_opt.alsa_out : "entertainment", route_seconds) ? 1 : 0;
     if (tone_seconds > 0)
         return audio_tone_test(g_opt.alsa_out ? g_opt.alsa_out : "entertainment", g_opt.audio_level, tone_seconds) ? 1 : 0;
     if (touch_seconds > 0 && knob_seconds > 0) {   /* both at once: the controller on its own thread */
@@ -449,6 +459,8 @@ int main(int argc, char** argv)
     }
     if (hold && hold_start())
         return 1;
+    if (g_opt.ui && !ui_start(g_opt.ui))   /* the iDrive menu: CarPlay is starting */
+        ui_state("starting");
     airplay_identity();
     if (pthread_create(&t, 0, watch, 0))
         return 1;
@@ -484,6 +496,7 @@ int main(int argc, char** argv)
     display_close();
     audio_stop();
     usb_close(&g_usb);
+    ui_stop();
     say("entry_carplay: over");
     return r ? 1 : 0;
 }

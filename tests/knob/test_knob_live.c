@@ -1,6 +1,7 @@
 /* the controller reader with a fake vMOST library (fake_vmost.c): protocol choice, decoding, the key lines to
  * CarPlay, registrations given back, one disconnection only */
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdint.h>
 #include "cp.h"
 struct cp_options g_opt;
 volatile int g_stop;
@@ -20,10 +22,39 @@ long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); 
 void input_line(const char* l) { if (nlines < 64) snprintf(lines[nlines++], 32, "%s", l); }
 static int backs;
 void airplay_screen_back(void) { ++backs; knob_forward(1); }
+int file_read(const char* path, void* buf, unsigned cap)
+{
+    FILE* f = fopen(path, "rb");
+    int n;
+    if (!f)
+        return -1;
+    n = (int)fread(buf, 1, cap, f);
+    fclose(f);
+    return n;
+}
 static void check(int ok, const char* what) { printf("%s: %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; }
 static int has(const char* l) { int i; for (i = 0; i < nlines; ++i) if (!strcmp(lines[i], l)) return 1; return 0; }
 
 static int wfd;
+static void msg2(unsigned fb, unsigned inst, unsigned fkt, unsigned op, const unsigned char* d, unsigned n)
+{
+    unsigned char h[6] = {(unsigned char)fb, (unsigned char)inst, (unsigned char)fkt, (unsigned char)(fkt >> 8), (unsigned char)op,
+                          (unsigned char)n};
+    if (write(wfd, h, 6) != 6 || (n && write(wfd, d, n) != (ssize_t)n))
+        exit(2);
+    usleep(150000);
+}
+/* the last send of that function since index from, or -1 */
+static int sent_fkt(void* lib, int from, unsigned fkt)
+{
+    int* sends = dlsym(lib, "fake_sends");
+    uint16_t* f = dlsym(lib, "fake_fkt");
+    int i, at = -1;
+    for (i = from; i < *sends && i < 512; ++i)
+        if (f[i] == fkt)
+            at = i;
+    return at;
+}
 static void msg(unsigned inst, unsigned fkt, const unsigned char* d, unsigned n)
 {
     unsigned char h[6] = {0xe5, (unsigned char)inst, (unsigned char)fkt, (unsigned char)(fkt >> 8), 0xc, (unsigned char)n};
@@ -36,6 +67,7 @@ int main(void)
 {
     void* lib;
     int s, *sends, *regs, *deregs, *discs;
+    uint16_t* last;
     struct sockaddr_un a;
     int (*wfn)(void);
     setvbuf(stdout, 0, _IOLBF, 0);
@@ -51,6 +83,7 @@ int main(void)
     sends = dlsym(lib, "fake_sends"); regs = dlsym(lib, "fake_registers");
     deregs = dlsym(lib, "fake_deregisters"); discs = dlsym(lib, "fake_disconnects");
     wfn = (int (*)(void))dlsym(lib, "fake_write_fd");
+    last = dlsym(lib, "fake_last_fkt");
 
     /* the older protocol (an F-series controller): CCS35up silent, then C10 / C20 */
     knob_start();
@@ -140,9 +173,67 @@ int main(void)
     usleep(300000);
     knob_stop();
     check(*deregs == 0 && *discs == 0, "connection dropped by the library: nothing more called on it");
-    /* --vmost-watch: 109 copies on, nothing sent, all given back, one disconnection */
+    /* --vmost-watch: 121 copies on (0x24.0x70 and 0xF3 up to instance 0x10 among them), the ConnectionMaster's table
+     * read at the start and at the end only (one second), all given back, one disconnection */
     vmost_watch(1);
-    check(*regs == 109 && *sends == 0 && *deregs == 109 && *discs == 1, "watch: 109 copies, nothing sent, given back");
+    check(*regs == 121 && *sends == 2 && *deregs == 121 && *discs == 1,
+          "watch: 121 copies, two table reads, given back");
+    check(last[0] == 0xc03 && last[1] == 0xc03, "watch: the reads are of the table 0xC03");
+    /* the car's sound: the source registered on the reader, the screen's controller joining and leaving it, the
+     * music's route asked, granted, given back to the source it replaced, the source deregistered */
+    {
+        int* oregs = dlsym(lib, "fake_owner_regs");
+        int* oderegs = dlsym(lib, "fake_owner_deregs");
+        int* ofb = dlsym(lib, "fake_owner_fb");
+        int* oinst = dlsym(lib, "fake_owner_inst");
+        unsigned char (*fd4)[4] = dlsym(lib, "fake_data");
+        static const unsigned char t001[] = {0, 0, 0x00, 0x01, 1}, t315[] = {0, 0, 0x03, 0x15, 1}, nr2[] = {2},
+                                   sasm[] = {0x24, 0x70, 2, 4, 0x10, 0x11, 0x12, 0x13};
+        int at, from;
+        car_audio_start();
+        usleep(400000);
+        wfd = wfn();
+        check(*oregs == 1 && *ofb == 0x24 && *oinst == 0x70, "sound: registered as the owner of 24.70");
+        knob_start();
+        usleep(200000);
+        knob_stop();
+        usleep(200000);
+        check(*discs == 0 && *oderegs == 0, "sound: the screen's controller came and went, the reader stayed");
+        from = *sends;
+        source_want(0, 1);
+        usleep(300000);
+        check(sent_fkt(lib, from, 0xc03) >= 0, "sound: the table read before 0x315");
+        msg2(0x03, 0x00, 0xc03, 0xc, t001, 5);
+        usleep(200000);
+        at = sent_fkt(lib, from, 0x053);
+        check(at >= 0 && fd4[at][2] == 0x03 && fd4[at][3] == 0x15, "sound: BuildHighSyncConnection 0x315 sent");
+        msg2(0x24, 0x70, 0x101, 0x2, nr2, 1);
+        check(sent_fkt(lib, from, 0x200) >= 0, "sound: the car's Allocate 2 asks the audio stream manager");
+        msg2(0xf3, 0x08, 0x200, 0xc, sasm, 8);
+        at = sent_fkt(lib, from, 0x101);
+        check(at >= 0 && fd4[at][0] == 2 && fd4[at][2] == 0x10, "sound: the channels given to the car");
+        {
+            unsigned char ack[2] = {fd4[sent_fkt(lib, from, 0x053)][0], fd4[sent_fkt(lib, from, 0x053)][1]};
+            msg2(0x03, 0x00, 0x053, 0xd, ack, 2);
+        }
+        check(source_held(0), "sound: 0x315 granted");
+        msg2(0x03, 0x00, 0xc03, 0xc, t315, 5);   /* 0x001 left: what 0x315 replaced */
+        from = *sends;
+        {   /* the session's end: 0x001 built again, then the table shows 0x315 gone */
+            pthread_t t;
+            pthread_create(&t, 0, (void* (*)(void*))car_audio_stop, 0);
+            usleep(500000);
+            at = sent_fkt(lib, from, 0x053);
+            check(at >= 0 && fd4[at][2] == 0x00 && fd4[at][3] == 0x01, "sound given back: 0x001 built again");
+            if (at >= 0) {
+                unsigned char ack[2] = {fd4[at][0], fd4[at][1]};
+                msg2(0x03, 0x00, 0x053, 0xd, ack, 2);
+            }
+            msg2(0x03, 0x00, 0xc03, 0xc, t001, 5);
+            pthread_join(t, 0);
+        }
+        check(*oderegs == 1 && *discs == 1, "sound: 24.70 deregistered, the reader stopped, one disconnection");
+    }
     if (!fails)
         printf("KNOB LIVE TEST OK\n");
     unlink("/tmp/vmost_sockstream");

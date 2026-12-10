@@ -31,6 +31,10 @@ static pthread_t g_thread;
 static int g_on, g_listen = -1, g_conn = -1;
 static pthread_mutex_t g_vis = PTHREAD_MUTEX_INITIALIZER;   /* the picture: shown or hidden */
 static volatile int g_hidden;
+/* The iPhone ended the picture's stream while the head unit had its own screen (car icon, bench 0.0.17: TEARDOWN of
+ * stream 110 after the changeModes): the controller is still read, for its push held 2 s, until a new stream comes. */
+static volatile int g_away;
+static int g_keep_knob;   /* screen_teardown: screen_close leaves the controller reader running */
 static volatile int g_closing;
 static unsigned char g_key[32];
 static int g_fifo = -1;
@@ -283,7 +287,8 @@ static void* screen_thread(void* arg)
 
 int screen_open(const unsigned char key[32], unsigned short* port)
 {
-    screen_close();
+    if (g_on)
+        screen_close();
     memcpy(g_key, key, 32);
     g_listen = net_tcp_listen(0, port);
     if (g_listen < 0) {
@@ -301,8 +306,13 @@ int screen_open(const unsigned char key[32], unsigned short* port)
     else if (g_opt.display) {   /* the touchscreen and the controller to CarPlay while its picture is on the screen */
         if (g_opt.touch)
             touch_start();
-        if (g_opt.knob)
+        if (g_opt.knob && g_away) {   /* still read since the stream ended: to CarPlay again */
+            knob_forward(1);
+            say("screen: a new picture stream: CarPlay shown again, the controller to CarPlay");
+        } else if (g_opt.knob)
             knob_start();
+        g_away = 0;
+        ui_state("shown");
     }
     g_closing = 0;
     g_frames = 0;
@@ -335,6 +345,7 @@ void screen_hide(void)
     if (g_opt.knob)
         knob_forward(0);
     say("screen: hidden: the head unit's own screen, touches and controller (push the controller 2 s for CarPlay)");
+    ui_state("hidden");
 }
 
 void screen_show(void)
@@ -357,11 +368,29 @@ void screen_show(void)
         knob_forward(1);
     airplay_key_frame();   /* the decoder starts on a key frame */
     say("screen: CarPlay shown again");
+    ui_state("shown");
 }
 
 int screen_hidden(void)
 {
-    return g_hidden;
+    return g_hidden || g_away;
+}
+
+/* The iPhone ended the picture's stream (TEARDOWN of stream 110). If the head unit has its own screen (car icon), the
+ * controller stays read: its push held 2 s gives the screen back to the iPhone, which sets the picture up again. */
+void screen_teardown(void)
+{
+    int away = g_hidden && g_opt.knob && g_on;
+    g_keep_knob = away;
+    screen_close();
+    g_keep_knob = 0;
+    if (away) {
+        knob_forward(0);
+        g_away = 1;
+        ui_state("hidden");
+        say("screen: the iPhone ended the picture while the head unit has the screen: the controller still watched "
+            "(push it 2 s for CarPlay)");
+    }
 }
 
 void screen_close(void)
@@ -369,6 +398,10 @@ void screen_close(void)
     static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;   /* the session's end and the program's end can meet */
     pthread_mutex_lock(&once);
     if (!g_on) {
+        if (g_away && !g_keep_knob && g_opt.knob) {   /* the end: the controller read since the stream ended */
+            knob_stop();
+            g_away = 0;
+        }
         pthread_mutex_unlock(&once);
         return;
     }
@@ -377,7 +410,7 @@ void screen_close(void)
     g_on = 0;
     if (g_opt.touch)
         touch_stop();   /* first: the head unit's HMI gets its touches back with its picture */
-    if (g_opt.knob)
+    if (g_opt.knob && !g_keep_knob)
         knob_stop();
     if (g_opt.display) {
         pthread_mutex_lock(&g_vis);

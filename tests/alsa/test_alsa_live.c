@@ -26,6 +26,14 @@ void say(const char* fmt, ...)
 long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 void sleep_ms(unsigned ms) { usleep(ms * 1000); }
 static void check(int ok, const char* what) { printf("%s: %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; }
+/* the car's routing, faked: registered or not, each route granted 300 ms after it is wanted (or never) */
+static int f_on, f_ready, f_grant = 1, f_stops;
+static long long f_want_at[3];
+int car_audio_start(void) { f_on = 1; return 0; }
+int car_audio_ready(void) { return f_on && f_ready; }
+void car_audio_stop(void) { f_on = 0; ++f_stops; }
+void source_want(int w, int on) { f_want_at[w] = on ? ms_now() : 0; }
+int source_held(int w) { return f_grant && f_want_at[w] && ms_now() - f_want_at[w] > 300; }
 int main(void)
 {
     void* lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_GLOBAL);
@@ -51,6 +59,27 @@ int main(void)
         check(db > -0.01 && db < 0.01 && peak == 32768, "full scale: 0 dBFS");
         check(mean_square_db(0.01) > -20.01 && mean_square_db(0.01) < -19.99 && mean_square_db(0) == -99, "dB without libm");
     }
+    /* --audio-route-test: not registered: nothing asked, the test fails */
+    logbuf[0] = 0;
+    r = audio_route_test("entertainment", 1);
+    check(r == -1 && strstr(logbuf, "not registered") && f_stops == 1 && !f_want_at[0], "route test, not registered: nothing asked");
+    /* registered: 0x315 granted, 1 s of 1 kHz at 44.1 kHz stereo, then 0x31A with 2 s on carplay_alt, all given back */
+    f_ready = 1;
+    logbuf[0] = 0;
+    *played = 0;
+    t0 = ms_now();
+    r = audio_route_test("entertainment", 1);
+    check(r == 0 && strstr(logbuf, "0x315 granted") && strstr(logbuf, "output entertainment open (44100 Hz, 2 channel")
+          && strstr(logbuf, "output carplay_alt open (44100 Hz, 1 channel") && strstr(logbuf, "1000 Hz on entertainment")
+          && strstr(logbuf, "660 Hz on carplay_alt"), "route test: the tone under 0x315 (stereo), then under 0x31A (mono), at 44.1 kHz");
+    check(*played >= (44100 + 44100 * 2) * 9 / 10 && *played <= (44100 + 44100 * 2) * 11 / 10,
+          "route test: 1 s and 2 s of frames played at their pace");
+    check(f_stops == 2 && !f_want_at[0] && !f_want_at[1], "route test: the routes given back, the source stopped");
+    /* the car never grants: told, nothing played */
+    f_grant = 0;
+    logbuf[0] = 0;
+    r = audio_route_test("entertainment", 1);
+    check(r == -1 && strstr(logbuf, "not granted within 20 s") && f_stops == 3, "route test, never granted: said after 20 s");
     if (!fails)
         printf("ALSA LIVE TEST OK\n");
     return fails ? 1 : 0;

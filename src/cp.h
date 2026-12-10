@@ -9,6 +9,7 @@
 #define NBT_CARPLAY_CP_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* ---- cp_util.c: log, time, bytes, random, files ---- */
 
@@ -69,6 +70,8 @@ struct cp_options {
     const char* audio_level;           /* EntryEvo: a capture whose level is logged, e.g. ref_signal */
     int mic_gain;                      /* the microphone's gain (default 1 with ALSA) */
     const char* oem;                   /* --oem bmw|mini: the car icon CarPlay shows to go back to the head unit */
+    const char* ui;                    /* --ui DIR: state and control shared with the iDrive menu (cp_ui.c) */
+    int car_audio;                     /* --car-audio: CarPlay's sound on the car's routing (cp_source_evo.c) */
 };
 extern struct cp_options g_opt;
 extern volatile int g_stop;            /* the whole program ends */
@@ -138,6 +141,7 @@ void airplay_hid(unsigned uid, const unsigned char* report, unsigned n);
 void airplay_siri(void);
 void airplay_key_frame(void);
 void airplay_screen_back(void);   /* the controller's long push: CarPlay asked for the screen again, then shown */
+void airplay_audio_taken(void);   /* the car plays another source: the iPhone told (mainAudio taken) */
 int airplay_connected(void);            /* the event channel is up */
 
 #define HID_TOUCH 0x2a2a2a2au
@@ -164,6 +168,13 @@ void screen_close(void);
 void screen_hide(void);    /* the car icon: the head unit's own screen back (EntryEvo, --display) */
 void screen_show(void);    /* CarPlay's picture again */
 int screen_hidden(void);
+void screen_teardown(void);   /* the iPhone ended the picture's stream (the controller kept while the unit has the screen) */
+
+/* ---- cp_ui.c: the iDrive menu "Apple CarPlay" (a separate program): state and control files ---- */
+
+int ui_start(const char* dir);
+void ui_state(const char* word);   /* starting, shown, hidden */
+void ui_stop(void);
 
 /* ---- cp_audio.c / cp_mic.c ---- */
 
@@ -222,6 +233,43 @@ double level_db(const short* s, unsigned n, int* peak);
 void level_start(const char* name);   /* --audio-level: a capture's level in the log while the session runs */
 void level_stop(void);
 int audio_tone_test(const char* out_name, const char* level_name, int seconds);   /* --audio-test */
+int audio_route_test(const char* out_name, int seconds);   /* --audio-route-test: CarPlay's source and its routes, a tone */
+
+/* ---- cp_resample.c: sample-rate conversion (windowed sinc) ---- */
+
+#define RS_TAPS 128
+#define RS_PHASES 256
+#define RS_MAX_OUT 8   /* output frames one input frame can give (up to 8 times the rate) */
+struct resampler {
+    unsigned in_rate, out_rate, channels;
+    float* kernel;                  /* (RS_PHASES + 1) x RS_TAPS */
+    float hist[2][2 * RS_TAPS];
+    unsigned pos, acc;
+    unsigned long long clipped;     /* frames whose value passed 16 bits (a loud recording's peaks) */
+};
+int resample_init(struct resampler* r, unsigned in_rate, unsigned out_rate, unsigned channels);
+void resample_free(struct resampler* r);
+unsigned resample_push(struct resampler* r, int l, int rr, short* out);
+
+/* ---- cp_source_evo.c: CarPlay's sound source for the car (AuxiliaryInput 0x24.0x70), as the factory CARPLAY ---- */
+
+struct source_msg {
+    uint16_t addr;
+    uint8_t fblock, inst;
+    uint16_t fkt;
+    uint32_t op;
+    uint16_t len;
+    const uint8_t* data;
+};
+typedef int (*source_send_fn)(const struct source_msg* m);   /* 0: taken by vmostd */
+void source_init(source_send_fn send);
+void source_message(const struct source_msg* m, long long now);   /* every message the vMOST reader gets */
+void source_tick(long long now);
+void source_want(int which, int on);   /* 0 the music (0x315), 1 the prompts (0x31A) */
+int source_held(int which);
+int source_taken(int which);           /* given up for another source the driver picked, until wanted anew */
+int source_busy(void);                 /* a build or removal awaited, or a route held */
+void source_read_table(void);
 
 /* ---- cp_knob_evo.c: the EntryEvo's iDrive controller (vMOST, FBlock 0xE5) ---- */
 
@@ -247,6 +295,9 @@ int vmost_watch(int seconds);   /* --vmost-watch: copies of the car's audio FBlo
 void knob_start(void);         /* --knob: while the session's picture is on the screen */
 void knob_forward(int on);     /* 0: only its push held 2 s is watched (the head unit has its own screen) */
 void knob_stop(void);
+int car_audio_start(void);     /* --car-audio: the vMOST reader on for CarPlay's source (cp_source_evo.c) */
+void car_audio_stop(void);     /* the routes given back, the source deregistered */
+int car_audio_ready(void);     /* registered as 24.70 */
 
 /* ---- cp_input.c: nbt_knob's key lines ---- */
 

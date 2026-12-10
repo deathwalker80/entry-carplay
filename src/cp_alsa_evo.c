@@ -362,3 +362,93 @@ int audio_tone_test(const char* out_name, const char* level_name, int seconds)
     say("tone: %llu frames played%s", frames, opened ? "" : " (the output never opened)");
     return opened ? 0 : -1;
 }
+
+/* ---- --audio-route-test S: CarPlay's source on the car's routing, with a tone (the bench) ----
+ * The program registered as CarPlay's source (AuxiliaryInput 24.70, as the factory CARPLAY: cp_source_evo.c), the
+ * music's route 0x315 asked, a 1 kHz tone at -20 dBFS on OUT (entertainment, 44.1 kHz stereo) for S seconds once the car
+ * grants it, then the prompts' route 0x31A with 2 s of 660 Hz on carplay_alt (mono), then everything given back: the
+ * source 0x315 took the place of built again, the source deregistered. Every vMOST message of it in the log. */
+static int route_tone(const char* name, unsigned channels, double hz, int seconds)
+{
+    static short b[2 * 441];
+    struct alsa_out o;
+    const double w = 2 * 3.14159265358979 * hz / 44100.0, c2 = 2 * small_cos(w);
+    double y1 = 0, y2 = -0.1 * 32768 * (w - w * w * w / 6);   /* sin(-w) at -20 dBFS */
+    long long end, opened = 0;
+    unsigned long long frames = 0;
+    alsa_out_init(&o, name, 44100, channels);
+    end = ms_now() + seconds * 1000LL;
+    while (!g_stop && ms_now() < end) {
+        unsigned i;
+        if (!o.pcm) {
+            if (alsa_out_open(&o)) {
+                sleep_ms(100);
+                continue;
+            }
+            opened = ms_now();
+        }
+        for (i = 0; i < 441; ++i) {
+            const double y = c2 * y1 - y2;
+            y2 = y1;
+            y1 = y;
+            b[channels * i] = (short)y;
+            if (channels == 2)
+                b[2 * i + 1] = (short)y;
+        }
+        if (alsa_out_write(&o, b, 441) > 0)
+            frames += 441;
+    }
+    alsa_out_close(&o);
+    say("route test: %.0f Hz on %s: %llu frames played%s", hz, name, frames, opened ? "" : " (the output never opened)");
+    return opened ? 0 : -1;
+}
+
+static long long wait_held(int which, int ms)
+{
+    const long long t0 = ms_now();
+    while (!g_stop && !source_held(which) && ms_now() - t0 < ms)
+        sleep_ms(50);
+    return source_held(which) ? ms_now() - t0 : -1;
+}
+
+int audio_route_test(const char* out_name, int seconds)
+{
+    long long t0, granted;
+    int ok = 0;
+    if (alsa_load())
+        return -1;
+    say("route test: CarPlay's source on the car's routing, tone %d s on %s", seconds, out_name);
+    if (car_audio_start()) {
+        say("route test: no vMOST connection: nothing sent");
+        return -1;
+    }
+    t0 = ms_now();
+    while (!g_stop && !car_audio_ready() && ms_now() - t0 < 3000)
+        sleep_ms(50);
+    if (!car_audio_ready()) {
+        say("route test: not registered as 24.70: nothing asked of the car");
+        car_audio_stop();
+        return -1;
+    }
+    source_want(0, 1);
+    granted = wait_held(0, 20000);
+    if (granted < 0) {
+        say("route test: 0x315 not granted within 20 s");
+    } else {
+        say("route test: 0x315 granted %lld ms after asking: the tone now (listen to the speakers)", granted);
+        ok = !route_tone(out_name, 2, 1000.0, seconds);
+        source_want(1, 1);
+        granted = wait_held(1, 8000);
+        if (granted < 0)
+            say("route test: 0x31A not granted within 8 s");
+        else {
+            say("route test: 0x31A granted %lld ms after asking: 2 s of 660 Hz on carplay_alt", granted);
+            route_tone("carplay_alt", 1, 660.0, 2);
+        }
+        source_want(1, 0);
+    }
+    source_want(0, 0);
+    car_audio_stop();
+    say("route test: over (%s)", ok ? "tone played under 0x315" : "no tone under 0x315");
+    return ok ? 0 : -1;
+}

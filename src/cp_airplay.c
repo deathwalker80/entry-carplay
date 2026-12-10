@@ -1016,6 +1016,25 @@ static void change_screen(int transfer, const char* reason)
     send_simple("changeModes", p);
 }
 
+/* changeModes for the sound (resource 2, mainAudio): 1 take, the car plays another source the driver picked in iDrive,
+ * so that the iPhone pauses its music instead of playing it to nobody. Priority 500 (user initiated: the driver's
+ * choice), the constraints as for the screen. To be tried on the bench: the iPhone's answer (modesChanged) is logged. */
+void airplay_audio_taken(void)
+{
+    struct bp* p = bp_dict();
+    struct bp* list = bp_set(p, "resources", bp_array());
+    struct bp* r = bp_add(list, bp_dict());
+    bp_set(r, "resourceID", bp_int(2));
+    bp_set(r, "transferType", bp_int(1));
+    bp_set(r, "transferPriority", bp_int(500));
+    bp_set(r, "takeConstraint", bp_int(100));
+    bp_set(r, "borrowConstraint", bp_int(100));
+    bp_set(r, "unborrowConstraint", bp_int(100));
+    bp_set(p, "reasonStr", bp_str("user selected another audio source"));
+    say("airplay: changeModes: the sound taken by the car (another source picked in iDrive)");
+    send_simple("changeModes", p);
+}
+
 void airplay_screen_back(void)
 {
     struct bp* p;
@@ -1283,7 +1302,7 @@ static void teardown(struct session* s, const struct bp* d)
         const long long type = bp_num_or(list->items[i], "type", -1);
         say("airplay: TEARDOWN of stream %lld", type);
         if (type == 110) {
-            screen_close();
+            screen_teardown();
             s->screen = 0;
         } else if (type >= 100 && type <= 102) {
             if (type == 100)

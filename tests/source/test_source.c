@@ -1,0 +1,216 @@
+/* host test of cp_source_evo.c: the car's requests answered as the factory CARPLAY answers them, the routes asked
+ * and given back */
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "cp.h"
+
+static int fails;
+static struct { struct source_msg m; uint8_t d[64]; } sent[128];
+static int nsent;
+static int refuse_send;
+
+void say(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    printf("      ");
+    vprintf(fmt, ap);
+    printf("\n");
+    va_end(ap);
+}
+
+static int fake_send(const struct source_msg* m)
+{
+    if (nsent < 128) {
+        sent[nsent].m = *m;
+        memcpy(sent[nsent].d, m->data, m->len);
+        sent[nsent].m.data = sent[nsent].d;
+        ++nsent;
+    }
+    return refuse_send;
+}
+
+static void check(int ok, const char* what)
+{
+    printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+    fails += !ok;
+}
+
+static void in(uint16_t addr, uint8_t fb, uint8_t inst, uint16_t fkt, uint32_t op, const uint8_t* d, uint16_t n, long long now)
+{
+    struct source_msg m;
+    m.addr = addr;
+    m.fblock = fb;
+    m.inst = inst;
+    m.fkt = fkt;
+    m.op = op;
+    m.len = n;
+    m.data = d;
+    source_message(&m, now);
+}
+
+static int is(int i, uint16_t addr, uint8_t fb, uint8_t inst, uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n)
+{
+    const struct source_msg* m = &sent[i].m;
+    return i < nsent && m->addr == addr && m->fblock == fb && m->inst == inst && m->fkt == fkt && m->op == op && m->len == n
+        && !memcmp(m->data, d, n);
+}
+
+static int table_read(int i) { return i < nsent && sent[i].m.fkt == 0xc03 && sent[i].m.op == 0x1 && sent[i].m.fblock == 0x03; }
+static void handle_of(int i, uint8_t h[2]) { h[0] = sent[i].d[0]; h[1] = sent[i].d[1]; }
+
+int main(void)
+{
+    static const uint8_t nr2[] = {2}, sasm[] = {0x24, 0x70, 2, 4},
+                         sasm_res[] = {0x24, 0x70, 2, 4, 0x00, 0x01, 0x02, 0x03}, alloc_res[] = {2, 0, 0x00, 0x01, 0x02, 0x03},
+                         act[] = {2, 1}, dealloc[] = {0x24, 0x70, 2, 0x00, 0x01, 0x02, 0x03},
+                         radio[] = {0, 0, 0x00, 0x01, 1, 0x00, 0x58, 1}, with315[] = {0, 0, 0x03, 0x15, 1, 0x00, 0x58, 1},
+                         t001[] = {0, 0, 0x00, 0x01, 1, 0x00, 0x58, 1}, err_fkt[] = {0x03};
+    uint8_t h[2];
+    int b;
+    setvbuf(stdout, 0, _IOLBF, 0);
+    source_init(fake_send);
+
+    /* the music starts: the table read first, then 0x315 asked once */
+    source_want(0, 1);
+    source_tick(0);
+    check(nsent == 1 && table_read(0), "music: the table read before asking");
+    source_tick(10);
+    check(nsent == 1, "nothing else until the table comes");
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, radio, 8, 50);
+    source_tick(60);
+    b = nsent - 1;
+    check(nsent == 2 && sent[b].m.fkt == 0x053 && sent[b].m.op == 0x6 && sent[b].d[2] == 0x03 && sent[b].d[3] == 0x15,
+          "then BuildHighSyncConnection 0x315");
+    handle_of(b, h);
+    source_tick(70);
+    check(nsent == 2, "asked once");
+    in(0x0101, 0x03, 0x00, 0x053, 0xa, h, 2, 100);
+    /* the ConnectionMaster asks the source: Allocate 2 */
+    in(0x0101, 0x24, 0x70, 0x101, 0x2, nr2, 1, 200);
+    check(nsent == 3 && is(2, 0xffff, 0xf3, 0x08, 0x200, 0x2, sasm, 4), "Allocate 2: the audio stream manager asked [24 70 02 04]");
+    in(0x0102, 0xf3, 0x08, 0x200, 0xc, sasm_res, 8, 300);
+    check(nsent == 4 && is(3, 0x0101, 0x24, 0x70, 0x101, 0xc, alloc_res, 6), "the channels given to the asker: [02 00 channels]");
+    in(0x0101, 0x24, 0x70, 0x103, 0x2, act, 2, 400);
+    check(nsent == 5 && is(4, 0x0101, 0x24, 0x70, 0x103, 0xc, act, 2), "SourceActivity repeated as its Result");
+    check(!source_held(0), "not held before the car's answer");
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, 500);
+    check(source_held(0) && source_busy() && nsent == 6 && table_read(5), "0x315 granted: held, the table read again");
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, with315, 8, 550);   /* 0x001 (the radio) left */
+    source_tick(600);
+    check(nsent == 6, "nothing more asked while held");
+    /* a second Allocate of the same source: answered at once with its channels */
+    in(0x0101, 0x24, 0x70, 0x101, 0x2, nr2, 1, 700);
+    check(nsent == 7 && is(6, 0x0101, 0x24, 0x70, 0x101, 0xc, alloc_res, 6), "allocated already: the same channels at once");
+    in(0x0101, 0x24, 0x70, 0x101, 0x1, nr2, 1, 710);
+    check(nsent == 8 && sent[7].m.op == 0xf && sent[7].d[0] == 0x04, "Allocate as a Get: error 04 (op type)");
+    in(0x0105, 0x24, 0x70, 0x434, 0x1, 0, 0, 720);
+    check(nsent == 9 && is(8, 0x0105, 0x24, 0x70, 0x434, 0xf, err_fkt, 1), "unknown function: error 03");
+    /* CarPlay's music ends (the session): the radio built again, the table checked */
+    source_want(0, 0);
+    source_tick(800);
+    b = nsent - 1;
+    check(nsent == 10 && sent[b].m.fkt == 0x053 && sent[b].d[2] == 0x00 && sent[b].d[3] == 0x01 && !source_held(0),
+          "music given back: 0x001 (what 0x315 replaced) built again");
+    handle_of(b, h);
+    in(0x0101, 0x24, 0x70, 0x102, 0x2, nr2, 1, 850);   /* the car takes our source away */
+    check(nsent == 12 && is(10, 0xffff, 0xf3, 0x08, 0x201, 0x2, dealloc, 7) && table_read(11),
+          "DeAllocate: the channels given back to the manager, the table read");
+    in(0x0102, 0xf3, 0x08, 0x201, 0xc, sasm, 3, 870);
+    check(nsent == 13 && is(12, 0x0101, 0x24, 0x70, 0x102, 0xc, nr2, 1), "DeAllocate's Result [02]");
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, 900);
+    check(nsent == 14 && table_read(13) && source_busy(), "rebuild done: the table read to check");
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, t001, 8, 950);
+    check(!source_busy() && nsent == 14, "0x315 gone: given back, nothing more");
+
+    /* a new play; the driver picks the radio meanwhile: not asked again while that music goes on */
+    source_want(0, 1);
+    source_tick(1000);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, radio, 8, 1010);
+    source_tick(1020);
+    handle_of(nsent - 1, h);
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, 1100);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, with315, 8, 1150);
+    check(source_held(0), "held again");
+    b = nsent;
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, t001, 8, 1200);
+    source_tick(1300);
+    source_tick(1400);
+    check(!source_held(0) && nsent == b && !source_busy() && source_taken(0),
+          "0x315 left the table (the driver's radio): taken, not asked again");
+    source_want(0, 0);
+    source_tick(1500);
+    check(nsent == b, "and nothing given back (it is not ours any more)");
+
+    /* refused: not asked again until a new play */
+    source_want(0, 1);
+    source_tick(1999);
+    check(!source_taken(0), "a new play: no longer taken");
+    source_tick(2000);
+    source_tick(2000 + 2100);   /* no table in 2 s: asked all the same */
+    b = nsent - 1;
+    check(sent[b].m.fkt == 0x053, "no table in 2 s: 0x315 asked all the same");
+    handle_of(b, h);
+    {
+        uint8_t e[3] = {h[0], h[1], 0x41};
+        in(0x0101, 0x03, 0x00, 0x053, 0x9, e, 3, 4200);
+    }
+    b = nsent;
+    source_tick(4300);
+    source_tick(4400);
+    check(nsent == b && !source_held(0) && !source_busy(), "refused: not asked again");
+    source_want(0, 0);
+
+    /* the stream manager does not answer: the asker gets an error after 3 s */
+    {
+        static const uint8_t nr5[] = {5};
+        in(0x0101, 0x24, 0x70, 0x101, 0x2, nr5, 1, 5000);
+        b = nsent;
+        source_tick(8100);
+        check(nsent == b + 1 && sent[b].m.fkt == 0x101 && sent[b].m.op == 0xf && sent[b].d[0] == 0x40, "no channels in 3 s: error 40");
+    }
+    /* another source's answer of the manager is not ours; a source number out of range */
+    {
+        static const uint8_t usb[] = {0x24, 0x82, 2, 4, 9, 9, 9, 9}, bad[] = {12};
+        b = nsent;
+        in(0x0102, 0xf3, 0x08, 0x200, 0xc, usb, 8, 9000);
+        check(nsent == b, "the USB player's channels left alone");
+        in(0x0101, 0x24, 0x70, 0x101, 0x2, bad, 1, 9100);
+        check(nsent == b + 1 && sent[b].m.op == 0xf && sent[b].d[0] == 0x06, "source 12: error 06 (parameter)");
+    }
+    /* the prompts: 0x31A asked at once and removed after */
+    source_want(1, 1);
+    source_tick(10000);
+    b = nsent - 1;
+    check(sent[b].m.fkt == 0x053 && sent[b].d[2] == 0x03 && sent[b].d[3] == 0x1a, "prompt: 0x31A asked (no table first)");
+    handle_of(b, h);
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, 10100);
+    check(source_held(1), "0x31A held");
+    source_want(1, 0);
+    source_tick(10200);
+    b = nsent - 1;
+    check(!source_held(1) && sent[b].m.fkt == 0x054 && sent[b].d[3] == 0x1a, "prompt over: RemoveHighSyncConnection 0x31A");
+    handle_of(b, h);
+    in(0x0101, 0x03, 0x00, 0x054, 0xd, h, 2, 10300);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, t001, 8, 10350);
+    check(!source_busy(), "0x31A given back");
+    /* Siri: 0x319 */
+    source_want(2, 1);
+    source_tick(11000);
+    b = nsent - 1;
+    check(sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x19, "Siri: 0x319 asked");
+    /* vmostd does not take a request: sent again at the next tick */
+    source_want(2, 0);
+    source_tick(11000 + 16000);   /* no answer in 15 s: given up */
+    refuse_send = 1;
+    source_want(1, 1);
+    source_tick(30000);
+    refuse_send = 0;
+    b = nsent;
+    source_tick(30100);
+    check(nsent == b + 1 && sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x1a, "a build vmostd did not take is sent again");
+    if (!fails)
+        printf("SOURCE TEST OK\n");
+    return fails ? 1 : 0;
+}

@@ -4,8 +4,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-struct pcm { int capture; unsigned rate, ch; unsigned long phase; };
+struct pcm { int capture; unsigned rate, ch; unsigned long phase; int slot; short last; };
 unsigned long long fake_played, fake_opens, fake_closes;
+/* per output name: frames, the loudest sample, sign changes of the first channel, the rate and channels set */
+struct fake_out { char name[32]; unsigned long long frames, crossings, loud; int peak; unsigned rate, ch, opens; };
+struct fake_out fake_outs[8];
+int fake_nouts;
+static int slot_of(const char* name)
+{
+    int i;
+    for (i = 0; i < fake_nouts; ++i)
+        if (!strcmp(fake_outs[i].name, name))
+            return i;
+    if (fake_nouts == 8)
+        return 7;
+    strncpy(fake_outs[fake_nouts].name, name, 31);
+    return fake_nouts++;
+}
 int snd_pcm_open(void** p, const char* name, int stream, int mode)
 {
     struct pcm* q;
@@ -14,6 +29,9 @@ int snd_pcm_open(void** p, const char* name, int stream, int mode)
         return -EBUSY;
     q = calloc(1, sizeof(*q));
     q->capture = stream == 1;
+    q->slot = q->capture ? -1 : slot_of(name);
+    if (q->slot >= 0)
+        ++fake_outs[q->slot].opens;
     *p = q;
     ++fake_opens;
     return 0;
@@ -24,14 +42,34 @@ int snd_pcm_set_params(void* p, int fmt, int acc, unsigned ch, unsigned rate, in
     (void)fmt; (void)acc; (void)soft; (void)lat;
     q->rate = rate;
     q->ch = ch;
+    if (q->slot >= 0) {
+        fake_outs[q->slot].rate = rate;
+        fake_outs[q->slot].ch = ch;
+    }
     return 0;
 }
 long snd_pcm_writei(void* p, const void* b, unsigned long n)
 {
     struct pcm* q = p;
-    (void)b;
+    const short* s = b;
+    unsigned long i;
     usleep((useconds_t)(n * 1000000ULL / q->rate));
     fake_played += n;
+    if (q->slot >= 0) {
+        struct fake_out* o = &fake_outs[q->slot];
+        for (i = 0; i < n; ++i) {
+            const short v = s[i * q->ch];
+            if (v > o->peak)
+                o->peak = v;
+            if (v > 100 || v < -100) {   /* sound, not the silence of an output kept open */
+                ++o->loud;
+                if ((v >= 0) != (q->last >= 0))
+                    ++o->crossings;
+                q->last = v;
+            }
+        }
+        o->frames += n;
+    }
     return (long)n;
 }
 long snd_pcm_readi(void* p, void* b, unsigned long n)

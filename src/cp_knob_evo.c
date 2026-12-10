@@ -32,6 +32,7 @@
  * To CarPlay, the knob HID device of cp_input.c, through its key lines: turn -> "R 65536 n", tilt -> 19-22,
  * push -> 23, BACK -> 4, MENU -> 3 (CarPlay's home). The HMI under CarPlay gets every event as well.
  */
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -209,6 +210,8 @@ static struct {
     int (*process)(void);
     int (*disconnect)(void);
     int (*send)(void*);
+    int (*reg)(uint8_t, uint8_t);     /* vmostFblockRegister: a block's owner (optional: the car's sound only) */
+    int (*dereg)(uint8_t, uint8_t);
     const volatile int* connected;   /* the library's own state, when it exports it */
     int open;
 } V;
@@ -264,6 +267,10 @@ static int vmost_load(void)
         V.lib = 0;
         return -1;
     }
+    /* the registration of a block's owner, as vmostctl -f does (int (uint8_t fblock, uint8_t instance), named in
+     * AramayisAntonyan's EntryNav2 fork, tools/car_test.cpp): only the car's sound uses it, nothing needs it else */
+    if (!sym("vmostFblockRegister", &V.reg) || !sym("vmostFblockDeregister", &V.dereg))
+        V.reg = 0, V.dereg = 0;
     V.connected = (const volatile int*)dlsym(V.lib, "connected");
     say("knob: libvmostclient.so.1 loaded%s", V.connected ? "" : " (no 'connected' symbol)");
     return 0;
@@ -360,7 +367,11 @@ static void queue(const char* l)
     pthread_mutex_unlock(&g_qm);
 }
 
-static volatile int g_run;
+static volatile int g_run;          /* the reader */
+static volatile int g_send_run;     /* the sender of the key lines */
+/* who wants the reader: the session's screen (the controller) and the car's sound (the source, cp_source_evo.c) */
+static volatile int g_screen_user, g_audio_user;
+static int g_source_on, g_source_tried;   /* the reader's thread only */
 
 static void* sender_thread(void* arg)
 {
@@ -368,7 +379,7 @@ static void* sender_thread(void* arg)
     (void)arg;
     pthread_mutex_lock(&g_qm);
     for (;;) {
-        while (g_qhead == g_qtail && g_run)
+        while (g_qhead == g_qtail && g_send_run)
             pthread_cond_wait(&g_qc, &g_qm);
         if (g_qhead == g_qtail)
             break;   /* stopped and empty */
@@ -419,6 +430,77 @@ static void event(const struct knob_event* e)
     queue(l);
 }
 
+/* ---- the car's sound: CarPlay's source on this connection (cp_source_evo.c) ---- */
+
+static int source_send(const struct source_msg* sm)
+{
+    static const uint8_t none[4];
+    struct vmost_out m;
+    memset(&m, 0, sizeof(m));
+    m.addr = sm->addr;
+    m.fblock = sm->fblock;
+    m.inst = sm->inst;
+    m.fkt = sm->fkt;
+    m.op = sm->op;
+    m.data = sm->data && sm->len ? sm->data : none;
+    m.len = sm->len;
+    return linked() ? V.send(&m) : -1;
+}
+
+/* the factory CARPLAY running (a unit with Wi-Fi): its source is its own, ours is not registered */
+static int factory_carplay(void)
+{
+    DIR* d = opendir("/proc");
+    struct dirent* e;
+    int found = 0;
+    if (!d)
+        return 0;
+    while (!found && (e = readdir(d))) {
+        char p[300], c[32];
+        int n;
+        if (e->d_name[0] < '1' || e->d_name[0] > '9')
+            continue;
+        snprintf(p, sizeof(p), "/proc/%.200s/comm", e->d_name);
+        n = file_read(p, c, sizeof(c) - 1);
+        if (n > 0) {
+            c[n] = 0;
+            found = !strcmp(c, "CARPLAY\n") || !strcmp(c, "CARPLAY");
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+/* on the reader's loop: the source registered while the sound wants it, given back once it does not */
+static void source_follow(void)
+{
+    if (g_audio_user && !g_source_on && !g_source_tried && linked()) {
+        int rc;
+        g_source_tried = 1;
+        if (!V.reg) {
+            say("source: vmostFblockRegister is not in libvmostclient.so.1: CarPlay's sound stays off the car's routing");
+            return;
+        }
+        if (factory_carplay()) {
+            say("source: the factory CARPLAY runs (a unit with Wi-Fi): 24.70 is its own, ours not registered");
+            return;
+        }
+        rc = V.reg(0x24, 0x70);
+        say("source: registered as AuxiliaryInput 24.70 (CarPlay's source): %s (%d)", rc ? "REFUSED" : "ok", rc);
+        if (rc)
+            return;
+        source_init(source_send);
+        g_source_on = 1;
+    }
+    if (g_source_on)
+        source_tick(ms_now());
+    if (g_source_on && !g_audio_user && !source_busy()) {
+        const int rc = linked() ? V.dereg(0x24, 0x70) : -1;
+        say("source: AuxiliaryInput 24.70 given back: %s (%d)", rc ? "failed" : "ok", rc);
+        g_source_on = 0;
+    }
+}
+
 static void message(void* msg, void* user)
 {
     const uint8_t* b = (const uint8_t*)msg;
@@ -437,6 +519,17 @@ static void message(void* msg, void* user)
     memcpy(&data, b + 16, sizeof(data));
     if (len > 4096 || (len && !data))
         return;
+    if (g_source_on) {
+        struct source_msg sm;
+        memcpy(&sm.addr, b, 2);
+        sm.fblock = b[2];
+        sm.inst = b[3];
+        sm.fkt = fkt;
+        sm.op = op;
+        sm.len = len;
+        sm.data = data;
+        source_message(&sm, ms_now());
+    }
     if (b[2] == FB_CONNECTION_MASTER && b[3] == 0x00) {
         connection_master(fkt, op, data, len);
         return;
@@ -521,6 +614,7 @@ static void* knob_thread(void* arg)
             say("knob: vMOST reading interrupted");
             break;
         }
+        source_follow();
         if (g_hold_since && !g_live && ms_now() - g_hold_since >= 2000) {
             g_hold_since = 0;
             say("knob: push held 2 s: CarPlay back");
@@ -537,6 +631,11 @@ static void* knob_thread(void* arg)
             say("knob: read of E5.01 function 0xc10: %s", get(0x01, 0xc10) ? "refused" : "sent");
             say("knob: read of E5.01 function 0xc20: %s", get(0x01, 0xc20) ? "refused" : "sent");
         }
+    }
+    if (g_source_on) {   /* the reader ends with the source still registered (a stop without car_audio_stop) */
+        if (linked())
+            say("source: AuxiliaryInput 24.70 given back at the reader's end: %s", V.dereg(0x24, 0x70) ? "failed" : "ok");
+        g_source_on = 0;
     }
     if (g_forward && (g_dec.push || g_dec.old_push))   /* nothing left held in CarPlay */
         queue("K 23 0");
@@ -572,6 +671,8 @@ static int start(int forward)
     g_hold_since = 0;
     g_qhead = g_qtail = g_qdropped = 0;
     g_run = 1;
+    g_send_run = 1;
+    g_source_on = g_source_tried = 0;
     g_sender_on = forward && !pthread_create(&g_sender, 0, sender_thread, 0);
     if (pthread_create(&g_thread, 0, knob_thread, 0)) {
         knob_stop_sender();
@@ -583,7 +684,7 @@ static int start(int forward)
 
 static void knob_stop_sender(void)
 {
-    g_run = 0;
+    g_send_run = 0;
     if (!g_sender_on)
         return;
     pthread_mutex_lock(&g_qm);
@@ -595,7 +696,7 @@ static void knob_stop_sender(void)
         say("knob: %u key lines dropped (CarPlay took them too slowly)", g_qdropped);
 }
 
-void knob_stop(void)
+static void reader_stop(void)
 {
     struct timespec t;
     if (!g_on)
@@ -609,6 +710,65 @@ void knob_stop(void)
     g_on = 0;
 }
 
+void knob_stop(void)
+{
+    if (!g_on)
+        return;
+    g_screen_user = 0;
+    if (g_audio_user) {   /* the car's sound keeps the reader: only the controller leaves CarPlay */
+        if (g_forward && (g_dec.push || g_dec.old_push))
+            queue("K 23 0");   /* nothing left held in CarPlay */
+        g_forward = 0;
+        g_hold_since = 0;
+        knob_stop_sender();
+        say("knob: the controller no longer to CarPlay (the vMOST reader stays on for the car's sound)");
+        return;
+    }
+    reader_stop();
+}
+
+/* the car's sound (cp_audio.c, --car-audio): the reader on for CarPlay's source, with or without the screen */
+int car_audio_start(void)
+{
+    g_audio_user = 1;
+    if (g_on)
+        return 0;
+    if (start(0)) {
+        g_audio_user = 0;
+        return -1;
+    }
+    say("source: the vMOST reader on for the car's sound");
+    return 0;
+}
+
+/* the source registered and answering (the reader's) */
+int car_audio_ready(void)
+{
+    return g_on && g_source_on;
+}
+
+/* the routes given back (5 s at most), the source deregistered, the reader stopped unless the screen still has it */
+void car_audio_stop(void)
+{
+    long long end;
+    if (!g_audio_user)
+        return;
+    source_want(0, 0);
+    source_want(1, 0);
+    source_want(2, 0);
+    end = ms_now() + 5000;
+    while (g_on && g_source_on && source_busy() && ms_now() < end)
+        usleep(50000);
+    if (g_on && g_source_on && source_busy())
+        say("source: the routes not given back within 5 s: left to the car");
+    g_audio_user = 0;
+    end = ms_now() + 1500;
+    while (g_on && g_source_on && ms_now() < end)
+        usleep(50000);
+    if (!g_screen_user)
+        reader_stop();
+}
+
 /* the events to CarPlay (1) or only watched for the push held 2 s (0: the head unit has its own screen) */
 void knob_forward(int on)
 {
@@ -618,6 +778,21 @@ void knob_forward(int on)
 
 void knob_start(void)
 {
+    g_screen_user = 1;
+    if (g_on) {   /* the reader runs for the car's sound: the controller joins it */
+        if (!g_forward) {
+            pthread_mutex_lock(&g_qm);
+            g_qhead = g_qtail = g_qdropped = 0;
+            pthread_mutex_unlock(&g_qm);
+            g_send_run = 1;
+            g_live = 1;
+            g_hold_since = 0;
+            g_sender_on = !pthread_create(&g_sender, 0, sender_thread, 0);
+            g_forward = 1;
+        }
+        say("knob: on (the controller to CarPlay while its picture is on the screen; reader shared with the sound)");
+        return;
+    }
     if (!start(1))
         say("knob: on (the controller to CarPlay while its picture is on the screen)");
 }
@@ -644,8 +819,11 @@ int knob_probe(int seconds)
  * For the sound of CarPlay (the car's routing): copies of the messages of the FBlocks a source talks to when the car
  * plays it, while the driver plays the iPhone from the USB source: the ConnectionMaster (0x03), the AuxiliaryInput
  * (0x24, the USB player's and CarPlay's FBlock in MOST's numbering) and the supplier FBlocks 0xF0-0xFE (the head unit's
- * own, among them the audio stream manager the USB player and CarPlay ask a channel of). Copies only: nothing is sent,
- * not even a read. What vmostd forwards of messages that are not statuses is what this run is to show. */
+ * own, among them the audio stream manager the USB player and CarPlay ask a channel of). Copies, and one read every
+ * 10 s of the ConnectionMaster's table of connections (0xC03, as the controller reader does): nothing else is sent.
+ * Factory CARPLAY (bench copy, 2026-12-10): its source is AuxiliaryInput 0x24 instance 0x70; for the ConnectionMaster's
+ * Allocate it asks SUP_AUDIO_STREAM_MGR, FBlock 0xF3 instance 0x08, function 0x200 (AUDIO_ALLOCATE) for the channels:
+ * both watched here, 0xF3 up to instance 0x10. */
 static unsigned long long g_watch_lines;
 
 static void watch_message(void* msg, void* user)
@@ -657,7 +835,7 @@ static void watch_message(void* msg, void* user)
     char hex[3 * 48 + 1];
     unsigned j;
     (void)user;
-    if (!b || g_watch_lines >= 4000)
+    if (!b || g_watch_lines >= 8000)
         return;
     memcpy(&addr, b, 2);
     memcpy(&fkt, b + 4, 2);
@@ -675,7 +853,9 @@ static void watch_message(void* msg, void* user)
 int vmost_watch(int seconds)
 {
     static const uint8_t AUX[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
-                                  0x0f, 0x10, 0x82, 0x83};
+                                  0x0f, 0x10, 0x70, 0x82, 0x83};
+    static const uint8_t whole[2] = {0, 0};   /* the table read: [PosX 0][PosY 0], the whole table */
+    long long next_read;
     uint8_t regs[200][2];
     int nreg = 0, fd = -1, rc, i;
     unsigned fb, in;
@@ -702,12 +882,19 @@ int vmost_watch(int seconds)
     for (i = 0; i < (int)sizeof(AUX); ++i)
         WATCH(0x24, AUX[i]);
     for (fb = 0xf0; fb <= 0xfe; ++fb)
-        for (in = 0; in <= 5; ++in)
+        for (in = 0; in <= (fb == 0xf3 ? 0x10u : 5u); ++in)
             WATCH(fb, in);
 #undef WATCH
-    say("vmost: watching %d FBlock instances for %d s (copies only, nothing sent)", nreg, seconds);
+    say("vmost: watching %d FBlock instances for %d s (copies; the ConnectionMaster's table read every 10 s)", nreg,
+        seconds);
+    next_read = 0;
     while (fd >= 0 && !g_stop && ms_now() < end) {
         struct pollfd pf;
+        if (ms_now() >= next_read && linked()) {
+            say("vmost: ConnectionMaster table read: %s",
+                get_fb(FB_CONNECTION_MASTER, 0x00, 0xc03, whole, 2) ? "refused" : "sent");
+            next_read = ms_now() + 10000;
+        }
         if (!linked()) {
             say("vmost: the library closed its connection itself");
             break;
@@ -725,6 +912,19 @@ int vmost_watch(int seconds)
         if (rc > 0 && (pf.revents & POLLIN) && V.process()) {
             say("vmost: reading interrupted");
             break;
+        }
+    }
+    if (linked()) {
+        say("vmost: ConnectionMaster table read at the end: %s",
+            get_fb(FB_CONNECTION_MASTER, 0x00, 0xc03, whole, 2) ? "refused" : "sent");
+        end = ms_now() + 1000;
+        while (fd >= 0 && linked() && ms_now() < end) {
+            struct pollfd pf;
+            pf.fd = fd;
+            pf.events = POLLIN;
+            pf.revents = 0;
+            if (poll(&pf, 1, 100) > 0 && (pf.revents & POLLIN) && V.process())
+                break;
         }
     }
     for (i = 0; i < nreg; ++i)

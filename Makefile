@@ -27,7 +27,7 @@ LWIP_SRC := $(LW)/core/init.c $(LW)/core/def.c $(LW)/core/inet_chksum.c $(LW)/co
             $(LW)/api/tcpip.c $(LW)/netif/ethernet.c $(MONO)/monocypher.c $(MONO)/optional/monocypher-ed25519.c
 CP_SRC   := src/entry_carplay.c src/cp_util.c src/cp_acp.c src/cp_usb_linux.c src/cp_lockdown.c src/cp_iap2.c \
             src/cp_ncm.c src/cp_net_lwip.c src/cp_bplist.c src/cp_crypto.c src/cp_airplay.c src/cp_screen.c \
-            src/cp_audio.c src/cp_mic.c src/cp_input.c src/cp_display_evo.c src/cp_touch_evo.c src/cp_knob_evo.c src/cp_alsa_evo.c src/lwip_port/sys_arch.c
+            src/cp_audio.c src/cp_mic.c src/cp_input.c src/cp_display_evo.c src/cp_touch_evo.c src/cp_knob_evo.c src/cp_alsa_evo.c src/cp_ui.c src/cp_source_evo.c src/cp_resample.c src/lwip_port/sys_arch.c
 
 ARM_OBJ  := $(patsubst %.c,build/arm/obj/%.o,$(notdir $(LWIP_SRC))) $(patsubst %.c,build/arm/obj/cp-%.o,$(notdir $(CP_SRC)))
 TLS_LIBS  = build/arm/libmbedtls.a build/arm/libmbedx509.a build/arm/libmbedcrypto.a
@@ -66,8 +66,8 @@ build/arm/tls.stamp: | build/arm/obj
 	touch $@
 
 build/arm/entry_carplay: $(ARM_OBJ) $(TLS_LIBS)
-	$(ARM_CC) -O2 -pthread $(ARM_OBJ) $(TLS_LIBS) -ldl -o $@.debug
-	$(ARM_CC) -O2 -pthread -s $(ARM_OBJ) $(TLS_LIBS) -ldl -o $@
+	$(ARM_CC) -O2 -pthread $(ARM_OBJ) $(TLS_LIBS) -ldl -lm -o $@.debug
+	$(ARM_CC) -O2 -pthread -s $(ARM_OBJ) $(TLS_LIBS) -ldl -lm -o $@
 
 check: build/arm/entry_carplay
 	file build/arm/entry_carplay

@@ -10,7 +10,10 @@
 #   - runs entry_carplay until the iPhone goes away; then takes the rule and any firewall rule of ours away;
 #   - an iPhone still there when CarPlay ended (an error) is given back to the unit (remove and add events, as when the
 #     cable is pulled out and put back): 3 failures in a row and it is left to the unit until it is unplugged;
-#   - logs in RAM (/tmp/entry-carplay), the last three sessions' logs kept in /var/local/data/EntryCarPlay/logs.
+#   - logs in RAM (/tmp/entry-carplay), the last three sessions' logs kept in /var/local/data/EntryCarPlay/logs;
+#   - with the iDrive menu "Apple CarPlay" (a separate plugin): /tmp/entry-carplay/state (idle when no session runs,
+#     entry_carplay writes the rest), /tmp/entry-carplay/control (its "show"); the file off (the menu's "Start CarPlay
+#     when the iPhone is plugged in" unticked) leaves the iPhone to the unit; oem read at each session (the menu's icon).
 # The test app stops this service while it runs (systemctl stop entry-carplay) and starts it again at its end.
 
 D=/opt/entry-carplay
@@ -21,6 +24,10 @@ GUARDLINE='SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac",
 child=
 
 mkdir -p $R
+
+idle() {
+    echo idle > $R/state.new && mv -f $R/state.new $R/state
+}
 
 log() {
     read up rest </proc/uptime
@@ -102,9 +109,8 @@ while :; do
     sleep 2
 done
 mkdir -p $V/state $V/logs
-OEM=bmw
-[ -f $V/oem ] && OEM=$(cat $V/oem)
-log "started (car icon: $OEM)"
+log "started"
+idle
 leftovers
 guard_off
 firewall_undo
@@ -122,10 +128,12 @@ while :; do
         sleep 1
         continue
     fi
-    if [ $fails -ge 3 ]; then
+    if [ $fails -ge 3 ] || [ -f $V/off ]; then   # left to the unit until it is unplugged / CarPlay turned off
         sleep 2
         continue
     fi
+    OEM=bmw
+    [ "$(cat $V/oem 2>/dev/null)" = mini ] && OEM=mini
     n=$((n + 1))
     L=$R/session-$n.log
     rm -f $R/session-$((n - 3)).log
@@ -133,11 +141,12 @@ while :; do
     guard_on || log "the guard rule could not be written"
     firewall_undo
     LD_LIBRARY_PATH=/usr/lib:/usr/local/lib $D/entry_carplay --display --touch --knob --alsa-out entertainment \
-        --alsa-mic mic1 --oem $OEM --state $V/state --udev-hold >$L 2>&1 &
+        --alsa-mic mic1 --oem $OEM --state $V/state --ui $R --udev-hold >$L 2>&1 &
     child=$!
     wait $child
     rc=$?
     child=
+    idle
     leftovers
     guard_off
     firewall_undo

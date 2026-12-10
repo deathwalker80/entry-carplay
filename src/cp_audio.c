@@ -13,6 +13,15 @@
  * /tmp/entry-cp/nbt-aa-prompt-ready. --audio-dump DIR: each stream also as a WAV file as it came (before conversion).
  * EntryEvo (modified 2026 by DeathWalkeR): --alsa-out PCM, the mix (prompts in the music, ducked) to the car's own ALSA
  * output (cp_alsa_evo.c), opened while there is sound; --audio-level PCM, a capture's level in the log.
+ * EntryEvo, the car's own rate: the streams converted to 44.1 kHz (the DSP's rate, the factory CARPLAY's) by
+ * cp_resample.c instead of the linear interpolation, so that ALSA's plug converts nothing.
+ * EntryEvo, --car-audio: CarPlay's sound on the car's routing as the factory CARPLAY plays it (cp_source_evo.c): the
+ * music on --alsa-out (entertainment) under 0x315, asked at its first sound and kept until the session ends; the prompts
+ * (the alternate stream, and the main stream's other types but Siri) on carplay_alt under 0x31A, Siri
+ * (speechRecognition) on tts under 0x319, each asked when it starts to sound and given back 1.5 s after its last sound.
+ * Nothing is written to an output whose route the car has not granted: music that comes meanwhile is dropped (not
+ * played late), a prompt waits up to 4 s, then goes into the music's output as before. Without the car's routing (the
+ * source not registered), everything as before.
  */
 #include <dlfcn.h>
 #include <errno.h>
@@ -29,6 +38,10 @@
 #include "cp_crypto.h"
 
 #define RATE 48000
+#define CAR_RATE 44100          /* the EntryEvo's DSP */
+#define LOUD 16                 /* a sample above this is sound (the iPhone sends silence between prompts) */
+#define TAIL_MS 1500            /* a route kept after its last sound */
+#define PROMPT_WAIT_MS 4000     /* a prompt waits so long for its route, then goes into the music's output */
 #define SOURCE_FILE "/tmp/entry-cp/nbt-aa-source"
 #define PROMPT_REQUEST "/tmp/entry-cp/nbt-aa-prompt"
 #define PROMPT_READY "/tmp/entry-cp/nbt-aa-prompt-ready"
@@ -59,10 +72,13 @@ struct queue {
     unsigned cap, rd, count, reserve;
     int waiting;
     unsigned long long in, out, dry, dropped;
-    long long last_in;
+    long long last_in, last_loud;
 };
 
-enum { Q_MEDIA, Q_PROMPT, Q_N };
+enum { Q_MEDIA, Q_PROMPT, Q_SPEECH, Q_N };
+static unsigned g_qrate = RATE;   /* the queues' rate: CAR_RATE on the EntryEvo's ALSA */
+static int g_car;                 /* --car-audio and the source registered: the car's routing */
+static volatile int g_own[Q_N];   /* the queue goes to an output of its own (its route asked or held): not mixed */
 static struct queue g_q[Q_N];
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 
@@ -79,6 +95,8 @@ static void q_push(struct queue* q, int l, int r)
 {
     if (!q->cap)
         return;
+    if (l > LOUD || l < -LOUD || r > LOUD || r < -LOUD)
+        q->last_loud = ms_now();
     if (q->count == q->cap) {   /* full: the oldest goes */
         q->rd = (q->rd + 1) % q->cap;
         --q->count;
@@ -91,6 +109,17 @@ static void q_push(struct queue* q, int l, int r)
     }
     ++q->count;
     ++q->in;
+}
+
+/* the oldest frames dropped, keep left (music not to be played late) */
+static void q_trim(struct queue* q, unsigned keep)
+{
+    if (q->count > keep) {
+        const unsigned n = q->count - keep;
+        q->rd = (q->rd + n) % q->cap;
+        q->count = keep;
+        q->dropped += n;
+    }
 }
 
 static int q_take(struct queue* q, int* l, int* r)
@@ -135,6 +164,8 @@ struct stream {
     unsigned seq;
     FILE* wav;
     unsigned wav_bytes;
+    struct resampler rs;   /* to g_qrate (EntryEvo) */
+    int rs_on;
 };
 
 static struct stream g_s[3];   /* types 100, 101, 102 */
@@ -240,7 +271,13 @@ static void* stream_thread(void* arg)
         pthread_mutex_lock(&g_m);
         for (i = 0; i < frames; ++i) {
             const short* f = (const short*)(pcm + i * 2 * s->channels);
-            resample(s, &g_q[s->queue], f[0], s->channels > 1 ? f[1] : f[0]);
+            if (s->rs_on) {
+                short o[2 * RS_MAX_OUT];
+                unsigned k, n = resample_push(&s->rs, f[0], s->channels > 1 ? f[1] : f[0], o);
+                for (k = 0; k < n; ++k)
+                    q_push(&g_q[s->queue], o[2 * k], o[2 * k + 1]);
+            } else
+                resample(s, &g_q[s->queue], f[0], s->channels > 1 ? f[1] : f[0]);
         }
         g_q[s->queue].last_in = ms_now();
         pthread_mutex_unlock(&g_m);
@@ -270,7 +307,16 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         say("audio %d (%s): format 0x%llx not taken (not LPCM)", type, audio_type, format);
         return -1;
     }
-    s->queue = type == 100 && !strcmp(audio_type, "media") ? Q_MEDIA : Q_PROMPT;
+    s->queue = type == 100 && !strcmp(audio_type, "media") ? Q_MEDIA
+               : g_opt.car_audio && type == 100 && !strcmp(audio_type, "speechRecognition") ? Q_SPEECH
+                                                                                              : Q_PROMPT;
+    if (g_opt.alsa_out && g_opt.alsa_out[0]) {   /* EntryEvo: to the car's 44.1 kHz with the windowed sinc */
+        if (resample_init(&s->rs, (unsigned)s->rate, g_qrate, 2)) {
+            say("audio %d (%s): no memory for the rate converter", type, audio_type);
+            return -1;
+        }
+        s->rs_on = 1;
+    }
     memcpy(s->key, key, 32);
     s->data = net_udp(0, &s->data_port);
     s->control = net_udp(0, &s->control_port);
@@ -289,13 +335,17 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
     if (pthread_create(&s->thread, 0, stream_thread, s)) {
         net_close(s->data);
         net_close(s->control);
+        if (s->rs_on)
+            resample_free(&s->rs);
+        s->rs_on = 0;
         return -1;
     }
     s->on = 1;
     *data_port = s->data_port;
     *control_port = s->control_port;
-    say("audio %d (%s): %u Hz, %u channel(s) -> %s, ports %u / %u", type, audio_type, s->rate, s->channels,
-        s->queue == Q_MEDIA ? "media" : "prompts", s->data_port, s->control_port);
+    say("audio %d (%s): %u Hz, %u channel(s) -> %s%s, ports %u / %u", type, audio_type, s->rate, s->channels,
+        s->queue == Q_MEDIA ? "media" : s->queue == Q_SPEECH ? "Siri" : "prompts",
+        s->rs_on ? " at 44.1 kHz (windowed sinc)" : "", s->data_port, s->control_port);
     return 0;
 }
 
@@ -314,7 +364,11 @@ void audio_stream_close(int type)
             wav_header(s->wav, s->rate, s->channels, s->wav_bytes);
             fclose(s->wav);
         }
-        say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
+        say("audio %d (%s): closed after %llu packets%s", s->type, s->audio_type, s->packets,
+            s->rs_on && s->rs.clipped ? " (some samples clipped by the conversion: a loud recording's peaks)" : "");
+        if (s->rs_on)
+            resample_free(&s->rs);
+        s->rs_on = 0;
         pthread_mutex_lock(&g_m);
         if (g_q[s->queue].count)
             g_q[s->queue].waiting = 0;   /* the rest plays even if shorter than the reserve */
@@ -416,15 +470,18 @@ static void mix_main(short* o, unsigned frames)
     unsigned i;
     pthread_mutex_lock(&g_m);
     for (i = 0; i < frames; ++i) {
-        int ml = 0, mr = 0, pl = 0, pr = 0, l, r;
+        int ml = 0, mr = 0, pl = 0, pr = 0, sl = 0, sr = 0, l, r;
         const int m = q_take(&g_q[Q_MEDIA], &ml, &mr);
-        const int p = !g_elsewhere && q_take(&g_q[Q_PROMPT], &pl, &pr);
-        if (p && g_duck > 0.25)
+        const int p = !g_elsewhere && !g_own[Q_PROMPT] && q_take(&g_q[Q_PROMPT], &pl, &pr);
+        const int sp = !g_own[Q_SPEECH] && q_take(&g_q[Q_SPEECH], &sl, &sr);
+        /* the music ducked under a prompt or Siri, wherever these play (their own outputs too) */
+        const int over = p || sp || (g_own[Q_PROMPT] && g_q[Q_PROMPT].count) || (g_own[Q_SPEECH] && g_q[Q_SPEECH].count);
+        if (over && g_duck > 0.25)
             g_duck -= 1.0 / 2400;
-        else if (!p && g_duck < 1.0)
+        else if (!over && g_duck < 1.0)
             g_duck += 1.0 / 24000;
-        l = (m ? (int)(ml * g_duck) : 0) + pl;
-        r = (m ? (int)(mr * g_duck) : 0) + pr;
+        l = (m ? (int)(ml * g_duck) : 0) + pl + sl;
+        r = (m ? (int)(mr * g_duck) : 0) + pr + sr;
         clamp(&l);
         clamp(&r);
         o[2 * i] = (short)l;
@@ -528,12 +585,54 @@ static void alsa_pump(void)
 {
     static short b[2 * RATE / 100];   /* 10 ms */
     const long long now = ms_now();
+    const unsigned frames = g_qrate / 100;
     long long last;
     int pending;
     pthread_mutex_lock(&g_m);
-    pending = g_q[Q_MEDIA].count || g_q[Q_PROMPT].count;
+    pending = g_q[Q_MEDIA].count || (!g_own[Q_PROMPT] && g_q[Q_PROMPT].count) || (!g_own[Q_SPEECH] && g_q[Q_SPEECH].count);
     last = g_q[Q_MEDIA].last_in > g_q[Q_PROMPT].last_in ? g_q[Q_MEDIA].last_in : g_q[Q_PROMPT].last_in;
+    if (g_q[Q_SPEECH].last_in > last)
+        last = g_q[Q_SPEECH].last_in;
+    if (g_car) {
+        /* the music's first sound asks 0x315, kept until the session ends (as CARPLAY: paused music keeps it); taken
+         * by another source the driver picked: the iPhone told once, and asked again when the music sounds anew after
+         * 2 s of silence (the driver pressed play in CarPlay) */
+        static int wanted, told;
+        const int sounds = g_q[Q_MEDIA].last_loud && now - g_q[Q_MEDIA].last_loud < 300;
+        if (!wanted && sounds) {
+            wanted = 1;
+            told = 0;
+            source_want(0, 1);
+            say("audio: the music sounds: the car's route asked (0x315)");
+        }
+        if (wanted && source_taken(0)) {
+            if (!told) {
+                told = 1;
+                airplay_audio_taken();
+            }
+            if (g_q[Q_MEDIA].last_loud && now - g_q[Q_MEDIA].last_loud > 2000) {
+                wanted = 0;   /* silent since: the next sound asks again */
+                source_want(0, 0);
+            }
+        }
+        if (!source_held(0)) {   /* not on the speakers: nothing written, the music not kept to be played late */
+            q_trim(&g_q[Q_MEDIA], g_q[Q_MEDIA].reserve);
+            if (!g_own[Q_PROMPT])
+                q_trim(&g_q[Q_PROMPT], 0);
+            if (!g_own[Q_SPEECH])
+                q_trim(&g_q[Q_SPEECH], 0);
+            pending = 0;
+        }
+        if (g_audio_stop)
+            wanted = 0;
+    }
     pthread_mutex_unlock(&g_m);
+    if (g_car && !source_held(0)) {
+        if (g_alsa_o.pcm)
+            alsa_out_close(&g_alsa_o);
+        sleep_ms(10);
+        return;
+    }
     if (!g_alsa_o.pcm) {
         if (!pending || alsa_out_open(&g_alsa_o)) {
             sleep_ms(pending ? 20 : 5);
@@ -543,8 +642,86 @@ static void alsa_pump(void)
         alsa_out_close(&g_alsa_o);
         return;
     }
-    mix_main(b, RATE / 100);
-    alsa_out_write(&g_alsa_o, b, RATE / 100);   /* paced by the output's room */
+    mix_main(b, frames);
+    alsa_out_write(&g_alsa_o, b, frames);   /* paced by the output's room */
+}
+
+/* EntryEvo, --car-audio: the prompts (carplay_alt, 0x31A) and Siri (tts, 0x319) on outputs of their own, mono */
+struct route_out {
+    int queue, route;
+    const char* pcm;
+    pthread_t thread;
+    int on;
+};
+static struct route_out g_ro[2] = {{Q_PROMPT, 1, "carplay_alt", 0, 0}, {Q_SPEECH, 2, "tts", 0, 0}};
+
+static void* route_thread(void* arg)
+{
+    struct route_out* ro = (struct route_out*)arg;
+    struct queue* q = &g_q[ro->queue];
+    struct alsa_out o;
+    static const char* const what[3] = {"music", "prompt", "Siri"};
+    long long asked_at = 0, last_sound = 0;
+    int wanted = 0, gave_up = 0;
+    short mono[RATE / 100];
+    const unsigned frames = g_qrate / 100;
+    alsa_out_init(&o, ro->pcm, g_qrate, 1);
+    raise_priority();
+    while (!g_audio_stop) {
+        const long long now = ms_now();
+        int sounds, active;
+        pthread_mutex_lock(&g_m);
+        sounds = q->last_loud && now - q->last_loud < 300;
+        pthread_mutex_unlock(&g_m);
+        if (sounds)
+            last_sound = now;
+        active = last_sound && now - last_sound < TAIL_MS;
+        if (active && !wanted) {
+            wanted = 1;
+            gave_up = 0;
+            asked_at = now;
+            g_own[ro->queue] = 1;
+            source_want(ro->route, 1);
+        }
+        if (wanted && !gave_up && !source_held(ro->route) && now - asked_at > PROMPT_WAIT_MS) {
+            gave_up = 1;
+            g_own[ro->queue] = 0;   /* into the music's output, as before */
+            say("audio: %s: the car's route not granted in %d ms: into the music's output", what[ro->route], PROMPT_WAIT_MS);
+        }
+        if (wanted && !active) {
+            if (o.pcm)
+                alsa_out_close(&o);
+            source_want(ro->route, 0);
+            g_own[ro->queue] = 0;
+            wanted = 0;
+            gave_up = 0;
+            last_sound = 0;
+            continue;
+        }
+        if (wanted && !gave_up && source_held(ro->route)) {
+            unsigned i;
+            if (!o.pcm && alsa_out_open(&o)) {
+                sleep_ms(20);
+                continue;
+            }
+            pthread_mutex_lock(&g_m);
+            for (i = 0; i < frames; ++i) {
+                int l = 0, r = 0;
+                q_take(q, &l, &r);   /* silence when it runs dry: the output keeps its pace */
+                mono[i] = (short)((l + r) / 2);
+            }
+            pthread_mutex_unlock(&g_m);
+            alsa_out_write(&o, mono, frames);   /* paced by the output's room */
+            continue;
+        }
+        sleep_ms(10);
+    }
+    if (o.pcm)
+        alsa_out_close(&o);
+    if (wanted)
+        source_want(ro->route, 0);
+    g_own[ro->queue] = 0;
+    return 0;
 }
 
 static void* main_thread(void* arg)
@@ -666,23 +843,36 @@ int audio_start(void)
         g_running = 1;
         return 0;
     }
-    q_init(&g_q[Q_MEDIA], "media", RATE * 2, RATE / 10);
-    q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE / 20);
     if (g_opt.alsa_out && g_opt.alsa_out[0]) {   /* EntryEvo: the prompts mixed into the one output, music ducked */
+        int i;
+        g_qrate = CAR_RATE;
+        q_init(&g_q[Q_MEDIA], "media", g_qrate * 2, g_qrate / 10);
+        q_init(&g_q[Q_PROMPT], "prompts", g_qrate * 3, g_qrate / 20);
+        q_init(&g_q[Q_SPEECH], "Siri", g_qrate * 3, g_qrate / 20);
         level_start(g_opt.audio_level);
         if (alsa_load())
             return -1;
-        alsa_out_init(&g_alsa_o, g_opt.alsa_out, RATE, 2);
-        say("audio: main output: ALSA %s (opened while there is sound)", g_opt.alsa_out);
+        alsa_out_init(&g_alsa_o, g_opt.alsa_out, g_qrate, 2);
+        g_car = g_opt.car_audio && !car_audio_start();
+        say("audio: main output: ALSA %s at %u Hz (opened while there is sound)%s", g_opt.alsa_out, g_qrate,
+            g_car ? "; the car's routing as the factory CARPLAY: music 0x315, prompts 0x31A on carplay_alt, Siri 0x319 on tts"
+                  : "");
         g_alsa = 1;
         g_audio_stop = 0;
         if (pthread_create(&g_main_thread, 0, main_thread, 0)) {
             g_alsa = 0;
+            if (g_car)
+                car_audio_stop();
+            g_car = 0;
             return -1;
         }
+        for (i = 0; g_car && i < 2; ++i)
+            g_ro[i].on = !pthread_create(&g_ro[i].thread, 0, route_thread, &g_ro[i]);
         g_running = 1;
         return 0;
     }
+    q_init(&g_q[Q_MEDIA], "media", RATE * 2, RATE / 10);
+    q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE / 20);
     if (a2i_load(&g_a2i)) {
         say("audio: no liba2i_client.so: the streams are taken but not played");
         return -1;
@@ -717,6 +907,19 @@ void audio_stop(void)
     pthread_join(g_main_thread, 0);
     if (g_prompt_on)
         pthread_join(g_prompt_thread, 0);
+    {
+        int i;
+        for (i = 0; i < 2; ++i)
+            if (g_ro[i].on) {
+                pthread_join(g_ro[i].thread, 0);
+                g_ro[i].on = 0;
+            }
+    }
+    if (g_car) {   /* the routes given back: the source the music replaced built again */
+        source_want(0, 0);
+        car_audio_stop();
+        g_car = 0;
+    }
     out_close(&g_main);
     if (g_alsa) {
         alsa_out_close(&g_alsa_o);

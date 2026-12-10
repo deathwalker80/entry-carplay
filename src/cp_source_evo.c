@@ -1,0 +1,571 @@
+/* entry_carplay: CarPlay's sound source for the EntryEvo's car audio (vMOST), as the factory CARPLAY is one.
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 DeathWalkeR
+ *
+ * Without Wi-Fi the factory CARPLAY does not run (CARPLAY.service: ConditionPathExists=/tmp/startup-mgr/wlan), and with
+ * it goes the source the car's ConnectionMaster connects to the speakers for CarPlay. What the factory CARPLAY does,
+ * read in the bench's copy (2026-12-10, /opt/app/usr/MediaPlayer/bin/CARPLAY, its exported names):
+ *   - it is AuxiliaryInput, FBlock 0x24, instance 0x70 (CSimAuxiliaryInput(0x70));
+ *   - its sound starts with BuildHighSyncConnection (ConnectionMaster 0x03.00, function 0x053, StartResultAck
+ *     [handle u16][connection u16]): 0x315 for the music (RcvAudioPrepare; not when its source 2 is allocated already),
+ *     0x31A for the prompts, 0x319 for Siri; RemoveHighSyncConnection 0x054 when it stops;
+ *   - the ConnectionMaster then asks the source: Allocate 0x101 (StartResult, op 2, [SrcNr]; another op type is an
+ *     error), DeAllocate 0x102 ([SrcNr]), SourceActivity 0x103 ([SrcNr][Activity]);
+ *   - for an Allocate of a source not allocated it asks the head unit's audio stream manager SUP_AUDIO_STREAM_MGR
+ *     (FBlock 0xF3, instance 0x08) for the channels: AUDIO_ALLOCATE 0x200, StartResult [0x24][0x70][SrcNr][width],
+ *     the width from its table by SrcNr 1..9: 4 4 4 2 2 4 2 4 4 (bytes a frame: 16-bit stereo or mono); the Result
+ *     is [0x24][0x70][SrcNr][width][channels...] (STREAM_ALLOCATE_ResultCallback), and the Allocate's Result (op 0xC,
+ *     to the asker's address) [SrcNr][SrcDelay 0][the channels, width bytes] (CStbAuxiliaryInput::CAllocate::result);
+ *     a source already allocated is answered at once with the channels it has; one being allocated gets an error;
+ *   - DeAllocate: AUDIO_DEALLOCATE 0x201 [0x24][0x70][SrcNr][the channels], then the Result [SrcNr];
+ *   - SourceActivity: the Result repeats [SrcNr][Activity].
+ * Here the same, every request and answer logged one line each (400 lines a run: the bench is to show which source
+ * numbers and channels the car uses).
+ * The routes: each wanted by an output of the sound (cp_audio.c), one request at a time. Before 0x315 is asked the
+ * ConnectionMaster's table is read; once granted, read again: the one connection that left it is the source 0x315 took
+ * the place of (the radio, the USB player), built again when CarPlay gives the music back (else 0x315 is removed), as
+ * the driver picking it in iDrive does. A route leaving the table while held is another source the driver picked: it
+ * is not asked again until its output starts anew. A route refused or not answered is not asked again either until
+ * then. 0x31A and 0x319 are removed after their prompt.
+ * Nothing here runs until the program is registered as the owner of 0x24.0x70 (cp_knob_evo.c, the head unit's library).
+ * The vMOST messages come and go through cp_knob_evo.c's connection: source_message() from its reader, source_tick()
+ * on its loop (its thread only), the send function back to it; source_want() and source_held() from the sound's threads. */
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "cp.h"
+
+#define AUX_FB 0x24
+#define AUX_INST 0x70
+#define SASM_FB 0xf3
+#define SASM_INST 0x08
+#define CM_FB 0x03
+#define CM_INST 0x00
+#define F_ALLOCATE 0x101
+#define F_DEALLOCATE 0x102
+#define F_ACTIVITY 0x103
+#define F_STREAM_ALLOC 0x200
+#define F_STREAM_DEALLOC 0x201
+#define F_BUILD 0x053
+#define F_REMOVE 0x054
+#define F_TABLE 0xc03
+#define OP_GET 0x1
+#define OP_STARTRESULT 0x2
+#define OP_STARTRESULTACK 0x6
+#define OP_ERRORACK 0x9
+#define OP_PROCESSINGACK 0xa
+#define OP_RESULT 0xc
+#define OP_STATUS 0xc
+#define OP_RESULTACK 0xd
+#define OP_ERROR 0xf
+#define SOURCES 9
+#define ROUTES 3
+#define MAX_CH 30            /* the channel list (CAllocate::result writes at most 0x1e bytes) */
+#define MAX_TABLE 64
+#define ANSWER_MS 15000      /* a build: CarPlay's 0x315 was seen granted after about 5 s (Jiraiya43's notes) */
+#define STREAM_MS 3000       /* the audio stream manager's answer */
+#define TABLE_MS 2000        /* a table read's answer */
+#define LOG_LINES 400
+
+static const uint8_t WIDTH[SOURCES] = {4, 4, 4, 2, 2, 4, 2, 4, 4};
+static const uint16_t CONN[ROUTES] = {0x315, 0x31a, 0x319};
+static const char* const WHAT[ROUTES] = {"music", "prompts", "Siri"};
+
+enum { S_FREE, S_ALLOCATING, S_ALLOCATED, S_DEALLOCATING };
+enum { R_IDLE, R_TABLE, R_ASKING, R_HELD, R_GIVING, R_CHECK };
+
+struct route {
+    int phase;
+    int taken;                 /* left the table for another source (the driver's choice) */
+    int stopped;               /* refused, unanswered or taken by another source: not asked until wanted anew */
+    uint16_t handle, target;   /* the request in flight: its handle (0: not taken by vmostd yet), what it is about */
+    uint16_t fkt;
+    long long since;
+    unsigned table_wait;       /* R_TABLE: the table count to pass */
+    int learn;                 /* 0x315 granted: the next table tells which source it replaced */
+    unsigned seen_gen;
+};
+
+static struct {
+    source_send_fn send;
+    unsigned lines;
+    struct {
+        int state;
+        uint16_t asker;        /* the address the Allocate / DeAllocate came from: its Result goes there */
+        uint8_t ch[MAX_CH];
+        unsigned nch;
+        int active;            /* SourceActivity: as the car sent it */
+        long long since;
+    } src[SOURCES];
+    struct route route[ROUTES];
+    volatile int want[ROUTES];           /* written by the sound's threads */
+    volatile unsigned want_gen[ROUTES];  /* each start of an output */
+    volatile int held[ROUTES];           /* read by them */
+    volatile int taken[ROUTES];
+    uint16_t next_handle;
+    uint16_t table[MAX_TABLE], before[MAX_TABLE];
+    int ntable, nbefore;
+    unsigned table_gen;                  /* tables received */
+    uint16_t previous;                   /* the source 0x315 took the place of; 0 unknown */
+} S;
+
+static void slog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void slog(const char* fmt, ...)
+{
+    char line[400];
+    va_list ap;
+    if (S.lines >= LOG_LINES)
+        return;
+    if (++S.lines == LOG_LINES) {
+        say("source: %u lines logged, no more", LOG_LINES);
+        return;
+    }
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    say("source: %s", line);
+}
+
+static void hex(char* out, size_t cap, const uint8_t* d, unsigned n)
+{
+    unsigned i;
+    out[0] = 0;
+    for (i = 0; i < n && 3 * (i + 1) < cap; ++i)
+        snprintf(out + 3 * i, cap - 3 * i, " %02x", d[i]);
+}
+
+static int put(uint16_t addr, uint8_t fb, uint8_t inst, uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n)
+{
+    struct source_msg m;
+    char h[3 * 40 + 1];
+    int rc;
+    memset(&m, 0, sizeof(m));
+    m.addr = addr;
+    m.fblock = fb;
+    m.inst = inst;
+    m.fkt = fkt;
+    m.op = op;
+    m.len = (uint16_t)n;
+    m.data = d;
+    rc = S.send ? S.send(&m) : -1;
+    hex(h, sizeof(h), d, n);
+    slog("-> %04x %02x.%02x 0x%03x op 0x%x:%s%s", addr, fb, inst, fkt, (unsigned)op, h, rc ? " (NOT taken by vmostd)" : "");
+    return rc;
+}
+
+void source_init(source_send_fn send)
+{
+    memset(&S, 0, sizeof(S));
+    S.send = send;
+    S.next_handle = 0xec00;   /* ours: CARPLAY's are 0xC3nn, iDrive's low numbers, Jiraiya43's 0xEAnn */
+}
+
+static int listed(const uint16_t* t, int n, uint16_t c)
+{
+    int i;
+    for (i = 0; i < n; ++i)
+        if (t[i] == c)
+            return 1;
+    return 0;
+}
+
+static int ours(uint16_t c)
+{
+    int i;
+    for (i = 0; i < ROUTES; ++i)
+        if (CONN[i] == c)
+            return 1;
+    return 0;
+}
+
+/* ---- AuxiliaryInput 0x24.0x70: the car asks ---- */
+
+static void answer_error(uint16_t to, uint16_t fkt, uint8_t code, const uint8_t* info, unsigned n)
+{
+    uint8_t d[8];
+    d[0] = code;
+    if (n > sizeof(d) - 1)
+        n = sizeof(d) - 1;
+    if (n)
+        memcpy(d + 1, info, n);
+    put(to, AUX_FB, AUX_INST, fkt, OP_ERROR, d, 1 + n);
+}
+
+static void allocate(uint16_t from, uint8_t nr, long long now)
+{
+    if (nr < 1 || nr > SOURCES) {
+        answer_error(from, F_ALLOCATE, 0x06, &nr, 1);   /* parameter wrong: the source number */
+        return;
+    }
+    if (S.src[nr - 1].state == S_ALLOCATED) {
+        uint8_t d[2 + MAX_CH];
+        d[0] = nr;
+        d[1] = 0;
+        memcpy(d + 2, S.src[nr - 1].ch, S.src[nr - 1].nch);
+        put(from, AUX_FB, AUX_INST, F_ALLOCATE, OP_RESULT, d, 2 + S.src[nr - 1].nch);
+        return;
+    }
+    if (S.src[nr - 1].state != S_FREE) {
+        uint8_t zero = 0;
+        answer_error(from, F_ALLOCATE, 0x40, &zero, 1);   /* as CARPLAY: busy */
+        return;
+    }
+    {
+        uint8_t d[4];
+        d[0] = AUX_FB;
+        d[1] = AUX_INST;
+        d[2] = nr;
+        d[3] = WIDTH[nr - 1];
+        S.src[nr - 1].state = S_ALLOCATING;
+        S.src[nr - 1].asker = from;
+        S.src[nr - 1].since = now;
+        put(0xffff, SASM_FB, SASM_INST, F_STREAM_ALLOC, OP_STARTRESULT, d, 4);
+    }
+}
+
+static void deallocate(uint16_t from, uint8_t nr, long long now)
+{
+    if (nr < 1 || nr > SOURCES) {
+        answer_error(from, F_DEALLOCATE, 0x06, &nr, 1);
+        return;
+    }
+    if (S.src[nr - 1].state != S_ALLOCATED) {
+        put(from, AUX_FB, AUX_INST, F_DEALLOCATE, OP_RESULT, &nr, 1);   /* nothing allocated: done */
+        S.src[nr - 1].state = S_FREE;
+        return;
+    }
+    {
+        uint8_t d[3 + MAX_CH];
+        d[0] = AUX_FB;
+        d[1] = AUX_INST;
+        d[2] = nr;
+        memcpy(d + 3, S.src[nr - 1].ch, S.src[nr - 1].nch);
+        S.src[nr - 1].state = S_DEALLOCATING;
+        S.src[nr - 1].asker = from;
+        S.src[nr - 1].since = now;
+        S.src[nr - 1].active = 0;
+        put(0xffff, SASM_FB, SASM_INST, F_STREAM_DEALLOC, OP_STARTRESULT, d, 3 + S.src[nr - 1].nch);
+        source_read_table();   /* which route left: the driver's choice, not asked again */
+    }
+}
+
+static void stream_answer(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n)
+{
+    uint8_t nr;
+    if (n < 3 || d[0] != AUX_FB || d[1] != AUX_INST || d[2] < 1 || d[2] > SOURCES)
+        return;   /* another source's (the USB player's, the telephone's) */
+    nr = d[2];
+    if (fkt == F_STREAM_ALLOC && S.src[nr - 1].state == S_ALLOCATING) {
+        if (op == OP_RESULT && n >= 4) {
+            uint8_t r[2 + MAX_CH];
+            const unsigned nch = n - 4 > MAX_CH ? MAX_CH : n - 4;
+            memcpy(S.src[nr - 1].ch, d + 4, nch);
+            S.src[nr - 1].nch = nch;
+            S.src[nr - 1].state = S_ALLOCATED;
+            r[0] = nr;
+            r[1] = 0;
+            memcpy(r + 2, d + 4, nch);
+            put(S.src[nr - 1].asker, AUX_FB, AUX_INST, F_ALLOCATE, OP_RESULT, r, 2 + nch);
+        } else if (op == OP_ERROR) {
+            uint8_t zero = 0;
+            S.src[nr - 1].state = S_FREE;
+            answer_error(S.src[nr - 1].asker, F_ALLOCATE, 0x40, &zero, 1);
+        }
+    } else if (fkt == F_STREAM_DEALLOC && S.src[nr - 1].state == S_DEALLOCATING && (op == OP_RESULT || op == OP_ERROR)) {
+        S.src[nr - 1].state = S_FREE;
+        S.src[nr - 1].nch = 0;
+        put(S.src[nr - 1].asker, AUX_FB, AUX_INST, F_DEALLOCATE, OP_RESULT, &nr, 1);
+    }
+}
+
+/* ---- the ConnectionMaster ---- */
+
+static void send_request(struct route* r, uint16_t fkt, uint16_t target, long long since)
+{
+    uint8_t d[4];
+    uint16_t h = S.next_handle++;
+    if (!h)
+        h = S.next_handle++;
+    r->fkt = fkt;
+    r->target = target;
+    r->since = since;
+    d[0] = (uint8_t)(h >> 8);
+    d[1] = (uint8_t)h;
+    d[2] = (uint8_t)(target >> 8);
+    d[3] = (uint8_t)target;
+    r->handle = put(0xffff, CM_FB, CM_INST, fkt, OP_STARTRESULTACK, d, 4) ? 0 : h;   /* 0: sent again at a tick */
+}
+
+static void on_table(const uint8_t* d, unsigned n, long long now)
+{
+    unsigned i;
+    int k;
+    char list[4 * MAX_TABLE + 1];
+    S.ntable = 0;
+    list[0] = 0;
+    for (i = 2; i + 3 <= n && S.ntable < MAX_TABLE; i += 3) {
+        S.table[S.ntable++] = (uint16_t)((d[i] << 8) | d[i + 1]);
+        snprintf(list + strlen(list), sizeof(list) - strlen(list), " %03x", S.table[S.ntable - 1]);
+    }
+    ++S.table_gen;
+    slog("ConnectionMaster table:%s", S.ntable ? list : " empty");
+    for (k = 0; k < ROUTES; ++k) {
+        struct route* r = &S.route[k];
+        const int in = listed(S.table, S.ntable, CONN[k]);
+        if (r->phase == R_HELD && r->learn && in) {
+            int j, gone = 0;
+            uint16_t which = 0;
+            r->learn = 0;
+            for (j = 0; j < S.nbefore; ++j)
+                if (!listed(S.table, S.ntable, S.before[j]) && !ours(S.before[j])) {
+                    ++gone;
+                    which = S.before[j];
+                }
+            S.previous = gone == 1 ? which : 0;
+            if (S.previous)
+                slog("0x315 took the place of 0x%03x: built again when CarPlay gives the music back", S.previous);
+            else
+                slog("0x315: the source it took the place of is not known (%d left the table): 0x315 removed at the end",
+                     gone);
+        } else if (r->phase == R_HELD && !in && !r->learn) {
+            r->phase = R_IDLE;
+            r->stopped = 1;
+            r->taken = 1;
+            S.taken[k] = 1;
+            S.held[k] = 0;
+            slog("0x%03x left the table: another source took the speakers, not asked again for this %s", CONN[k], WHAT[k]);
+        } else if (r->phase == R_CHECK) {
+            if (in && r->fkt == F_BUILD) {   /* the source rebuilt, 0x315 still there: removed */
+                slog("0x%03x still listed after giving it back: removed", CONN[k]);
+                r->phase = R_GIVING;
+                send_request(r, F_REMOVE, CONN[k], now);
+            } else {
+                slog(in ? "0x%03x still listed after its removal" : "0x%03x given back", CONN[k]);
+                r->phase = R_IDLE;
+            }
+        }
+    }
+}
+
+static struct route* by_handle(uint16_t h)
+{
+    int i;
+    if (!h)
+        return 0;
+    for (i = 0; i < ROUTES; ++i)
+        if (S.route[i].handle == h && (S.route[i].phase == R_ASKING || S.route[i].phase == R_GIVING))
+            return &S.route[i];
+    return 0;
+}
+
+static void cm_message(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n, long long now)
+{
+    struct route* r;
+    int k;
+    char h[3 * 16 + 1];
+    if (fkt == F_TABLE && op == OP_STATUS && n >= 2 && d[0] == 0) {
+        on_table(d, n, now);
+        return;
+    }
+    if ((fkt != F_BUILD && fkt != F_REMOVE) || n < 2)
+        return;
+    r = by_handle((uint16_t)((d[0] << 8) | d[1]));
+    if (!r)
+        return;
+    k = (int)(r - S.route);
+    if (op == OP_PROCESSINGACK) {
+        slog("0x%03x: the car works on it (ProcessingAck after %lld ms)", r->target, now - r->since);
+        return;
+    }
+    if (op != OP_RESULTACK && op != OP_ERRORACK)
+        return;
+    hex(h, sizeof(h), d + 2, n - 2 > 16 ? 16 : n - 2);
+    r->handle = 0;
+    if (r->phase == R_ASKING) {
+        if (op == OP_RESULTACK) {
+            r->phase = R_HELD;
+            S.held[k] = 1;
+            slog("0x%03x granted after %lld ms: CarPlay's %s on the car's speakers", CONN[k], now - r->since, WHAT[k]);
+            if (k == 0) {
+                r->learn = 1;
+                source_read_table();
+            }
+        } else {
+            r->phase = R_IDLE;
+            r->stopped = 1;
+            slog("0x%03x refused by the car: ErrorAck%s", CONN[k], h);
+        }
+        return;
+    }
+    slog("%s 0x%03x: %s%s", r->fkt == F_BUILD ? "rebuild of" : "removal of", r->target,
+         op == OP_RESULTACK ? "done" : "refused, ErrorAck", op == OP_RESULTACK ? "" : h);
+    r->phase = R_CHECK;   /* the table says whether it left */
+    r->since = now;
+    source_read_table();
+}
+
+void source_message(const struct source_msg* m, long long now)
+{
+    char h[3 * 40 + 1];
+    if (m->fblock == AUX_FB && m->inst == AUX_INST && m->op <= 8) {
+        hex(h, sizeof(h), m->data, m->len > 40 ? 40 : m->len);
+        slog("<- %04x asks 0x%03x op 0x%x:%s", m->addr, m->fkt, (unsigned)m->op, h);
+        if ((m->fkt == F_ALLOCATE || m->fkt == F_DEALLOCATE || m->fkt == F_ACTIVITY) && m->op != OP_STARTRESULT) {
+            answer_error(m->addr, m->fkt, 0x04, 0, 0);   /* op type not available, as the factory stub does */
+            return;
+        }
+        if (m->fkt == F_ALLOCATE && m->len >= 1)
+            allocate(m->addr, m->data[0], now);
+        else if (m->fkt == F_DEALLOCATE && m->len >= 1)
+            deallocate(m->addr, m->data[0], now);
+        else if (m->fkt == F_ACTIVITY && m->len >= 2 && m->data[0] >= 1 && m->data[0] <= SOURCES) {
+            S.src[m->data[0] - 1].active = m->data[1];
+            put(m->addr, AUX_FB, AUX_INST, F_ACTIVITY, OP_RESULT, m->data, 2);
+        } else
+            answer_error(m->addr, m->fkt, 0x03, 0, 0);   /* function not available here */
+        return;
+    }
+    if (m->fblock == SASM_FB && m->inst == SASM_INST && (m->fkt == F_STREAM_ALLOC || m->fkt == F_STREAM_DEALLOC) &&
+        m->op > 8) {
+        hex(h, sizeof(h), m->data, m->len > 40 ? 40 : m->len);
+        slog("<- audio stream manager 0x%03x op 0x%x:%s", m->fkt, (unsigned)m->op, h);
+        stream_answer(m->fkt, m->op, m->data, m->len);
+        return;
+    }
+    if (m->fblock == CM_FB && m->inst == CM_INST && m->op > 8)
+        cm_message(m->fkt, m->op, m->data, m->len, now);
+}
+
+/* ---- what the sound wants (any thread) ---- */
+
+void source_want(int which, int on)
+{
+    if (which < 0 || which >= ROUTES)
+        return;
+    if (on && !S.want[which])
+        ++S.want_gen[which];   /* wanted anew: asked again even after a refusal or another source */
+    S.want[which] = on;
+}
+
+int source_held(int which)
+{
+    return which >= 0 && which < ROUTES && S.held[which];
+}
+
+int source_taken(int which)
+{
+    return which >= 0 && which < ROUTES && S.taken[which];
+}
+
+/* ---- the reader's loop ---- */
+
+void source_read_table(void)
+{
+    static const uint8_t whole[2] = {0, 0};
+    put(0xffff, CM_FB, CM_INST, F_TABLE, OP_GET, whole, 2);
+}
+
+static void give_back(int k, long long now)
+{
+    struct route* r = &S.route[k];
+    S.held[k] = 0;
+    r->phase = R_GIVING;
+    if (k == 0 && S.previous) {
+        slog("gives back 0x315: builds 0x%03x again", S.previous);
+        send_request(r, F_BUILD, S.previous, now);
+    } else {
+        slog("gives back 0x%03x: removes it", CONN[k]);
+        send_request(r, F_REMOVE, CONN[k], now);
+    }
+}
+
+void source_tick(long long now)
+{
+    int i;
+    for (i = 0; i < SOURCES; ++i)
+        if ((S.src[i].state == S_ALLOCATING || S.src[i].state == S_DEALLOCATING) && now - S.src[i].since > STREAM_MS) {
+            uint8_t zero = 0, nr = (uint8_t)(i + 1);
+            slog("source %d: no answer of the audio stream manager in %d ms", i + 1, STREAM_MS);
+            if (S.src[i].state == S_ALLOCATING)
+                answer_error(S.src[i].asker, F_ALLOCATE, 0x40, &zero, 1);
+            else
+                put(S.src[i].asker, AUX_FB, AUX_INST, F_DEALLOCATE, OP_RESULT, &nr, 1);
+            S.src[i].state = S_FREE;
+        }
+    for (i = 0; i < ROUTES; ++i) {
+        struct route* r = &S.route[i];
+        const int want = S.want[i];
+        const unsigned gen = S.want_gen[i];
+        if (gen != r->seen_gen) {
+            r->seen_gen = gen;
+            r->stopped = 0;
+            r->taken = 0;
+            S.taken[i] = 0;
+        }
+        switch (r->phase) {
+        case R_IDLE:
+            if (!want || r->stopped)
+                break;
+            if (i == 0) {   /* the table first: what 0x315 will take the place of */
+                r->phase = R_TABLE;
+                r->since = now;
+                r->table_wait = S.table_gen;
+                source_read_table();
+            } else {
+                r->phase = R_ASKING;
+                send_request(r, F_BUILD, CONN[i], now);
+            }
+            break;
+        case R_TABLE:
+            if (!want) {
+                r->phase = R_IDLE;
+            } else if (S.table_gen != r->table_wait || now - r->since > TABLE_MS) {
+                const int fresh = S.table_gen != r->table_wait;
+                memcpy(S.before, S.table, sizeof(S.before));
+                S.nbefore = fresh ? S.ntable : 0;
+                S.previous = 0;
+                if (!fresh)
+                    slog("no table before 0x315: the source it takes the place of will not be known");
+                r->phase = R_ASKING;
+                send_request(r, F_BUILD, CONN[i], now);
+            }
+            break;
+        case R_ASKING:
+        case R_GIVING:
+            if (now - r->since > ANSWER_MS) {
+                slog("0x%03x: no answer of the car in %d ms", r->target, ANSWER_MS);
+                r->handle = 0;
+                if (r->phase == R_ASKING) {
+                    r->phase = R_IDLE;
+                    r->stopped = 1;
+                } else {
+                    r->phase = R_CHECK;
+                    r->since = now;
+                    source_read_table();
+                }
+            } else if (!r->handle) {   /* vmostd did not take it: again, its time counted from the first try */
+                send_request(r, r->fkt, r->target, r->since);
+            }
+            break;
+        case R_HELD:
+            if (!want)
+                give_back(i, now);
+            break;
+        case R_CHECK:
+            if (now - r->since > TABLE_MS) {
+                slog("0x%03x: no table after giving it back", CONN[i]);
+                r->phase = R_IDLE;
+            }
+            break;
+        }
+    }
+}
+
+int source_busy(void)
+{
+    int i;
+    for (i = 0; i < ROUTES; ++i)
+        if (S.route[i].phase != R_IDLE && S.route[i].phase != R_TABLE)
+            return 1;
+    return 0;
+}

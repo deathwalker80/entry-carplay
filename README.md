@@ -20,11 +20,31 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | CarPlay's picture on the unit's screen | works |
 | Touchscreen | works (the touches go to CarPlay only while it is on screen) |
 | iDrive controller (turn, push, MENU) | works |
-| Car icon in CarPlay (BMW or MINI): back to iDrive; controller held 2 s: back to CarPlay | works |
+| Car icon in CarPlay (BMW or MINI): back to iDrive; controller held 2 s: back to CarPlay | works; the return after the iPhone ended the picture (bench, 0.0.17) fixed, not tried yet |
 | iPhone given back to the unit at the end (its own music over USB works again, no cable unplugged) | works |
-| **Sound to the speakers** | **not yet**: the streams are played on the unit's own ALSA outputs, but the car's audio routing does not send them to the speakers yet |
+| **Sound to the speakers** | **not yet**: written, tried on the PC only (`--car-audio`, below) |
 | Microphone (Siri, calls) | not tried (the bench has no microphone) |
-| The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | tried on a simulated unit only |
+| The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | works |
+| The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | written, not installed yet |
+
+### Sound to the speakers
+
+Without Wi-Fi the unit's own CarPlay program (`CARPLAY`) does not run, and with it goes the source the car's
+ConnectionMaster connects to the speakers for CarPlay. With `--car-audio`, `entry_carplay` takes its place, as read in
+the factory program (`src/cp_source_evo.c`):
+
+- it registers as AuxiliaryInput `0x24` instance `0x70` (not when the factory `CARPLAY` runs, on a unit with Wi-Fi);
+- it asks the ConnectionMaster (`0x03.00`) for CarPlay's routes as `CARPLAY` does: `0x315` for the music (on
+  `entertainment`), `0x31A` for the prompts (on `carplay_alt`), `0x319` for Siri (on `tts`);
+- it answers the car's Allocate, DeAllocate and SourceActivity, the channels asked of the unit's audio stream manager
+  (`SUP_AUDIO_STREAM_MGR`, `0xF3.08`);
+- at the end it builds again the source the music took the place of; another source picked in iDrive is left alone
+  and the iPhone is told;
+- the sound is converted to the DSP's 44.1 kHz with a windowed sinc (`src/cp_resample.c`, measured in
+  `tests/resample`).
+
+The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent. Not tried
+on the bench yet: `--audio-route-test S` is the first test (a tone on the speakers under `0x315`, then under `0x31A`).
 
 ## What the release installs
 
@@ -52,10 +72,19 @@ devices alone and CarPlay takes only them: one phone each.
 | `--display` | CarPlay's picture on the unit's screen (its own `libxsvideo`, `LayerManagerControl`) | A layer of the screen while it runs |
 | `--touch`, `--knob` | Touchscreen and iDrive controller to CarPlay | A firewall rule while CarPlay is on screen (removed at the end) |
 | `--alsa-out NAME`, `--alsa-mic NAME` | Sound and microphone on the unit's ALSA devices | Nothing |
+| `--car-audio` | CarPlay's sound on the car's routing (see above) | vMOST: the block 0x24.0x70 registered and the routes asked while it runs, all given back at the end |
+| `--audio-route-test S` | The bench test of the above, with a tone | The same, for S seconds and a few more |
+| `--ui DIR` | State and control files for the iDrive menu | RAM only |
 | `--oem bmw\|mini` | The car icon in CarPlay | Nothing |
 | `--udev-hold` | Keeps the unit's `99-ipod.rules` from putting the iPhone back into its iPod configuration while it runs | RAM only, undone at the end |
 | `--state DIR` | Where the pairing is kept (default `/tmp/entry-cp/state`, RAM) | That folder |
 | `--vmost-watch S`, `--input-probe S`, `--audio-test S` | Read-only probes for the development | Nothing |
+
+## The iDrive menu row (`hmiapp/`)
+
+An iDrive app (a plugin of `HmiMain3D`) for an "Apple CarPlay" row in the Media menu, next to Android Auto's: it shows
+CarPlay again, and holds the options (start with the iPhone, car icon). It is a separate program, built on Jiraiya43's
+iDrive app framework, under the PolyForm Noncommercial License 1.0.0 (`hmiapp/README.md`). Not installed yet.
 
 ## Build
 
