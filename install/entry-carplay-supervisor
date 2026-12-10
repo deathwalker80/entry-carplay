@@ -1,0 +1,154 @@
+#!/bin/sh
+# Entry CarPlay supervisor: wired CarPlay when an iPhone is plugged in, the head unit's own iPhone back when it ends.
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 DeathWalkeR
+#
+# Started by entry-carplay.service (listed in ResetManager's blacklist: a fault of ours does not restart the unit).
+# BusyBox sh only (no tail, wc, sed, awk, cut, nohup on the EntryEvo).
+#   - waits for an Apple USB device, and for the unit to have been up 60 s;
+#   - keeps DDPServer from opening the iPhone while CarPlay runs (a udev rule in RAM, as Entry CarPlay Test does);
+#   - runs entry_carplay until the iPhone goes away; then takes the rule and any firewall rule of ours away;
+#   - an iPhone still there when CarPlay ended (an error) is given back to the unit (remove and add events, as when the
+#     cable is pulled out and put back): 3 failures in a row and it is left to the unit until it is unplugged;
+#   - logs in RAM (/tmp/entry-carplay), the last three sessions' logs kept in /var/local/data/EntryCarPlay/logs.
+# The test app stops this service while it runs (systemctl stop entry-carplay) and starts it again at its end.
+
+D=/opt/entry-carplay
+V=/var/local/data/EntryCarPlay
+R=/tmp/entry-carplay
+GUARD=/run/udev/rules.d/99-zz-entry-carplay-guard.rules
+GUARDLINE='SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", MODE="0600", OWNER="root", GROUP="root"'
+child=
+
+mkdir -p $R
+
+log() {
+    read up rest </proc/uptime
+    echo "$up $*" >>$R/supervisor.log
+}
+
+iphone() {
+    for d in /sys/bus/usb/devices/*; do
+        [ "$(cat $d/idVendor 2>/dev/null)" = 05ac ] && { echo $d; return 0; }
+    done
+    return 1
+}
+
+guard_on() {
+    mkdir -p /run/udev/rules.d && echo "$GUARDLINE" >$GUARD && udevadm control --reload-rules
+}
+
+guard_off() {
+    rm -f $GUARD
+    udevadm control --reload-rules 2>/dev/null
+}
+
+leftovers() {  # what entry_carplay undoes itself, if it was killed: its copy of 99-ipod.rules and its hold rule
+    if grep -q ' /etc/udev/rules.d/99-ipod.rules ' /proc/mounts; then
+        umount /etc/udev/rules.d/99-ipod.rules && log "99-ipod.rules of the unit back (left mounted by a killed run)"
+    fi
+    rm -f /run/udev/rules.d/10-entry-carplay-hold.rules /tmp/entry-cp/udev-hold
+}
+
+firewall_undo() {
+    command -v iptables >/dev/null || return 0
+    iptables -S INPUT 2>/dev/null | grep -e '--dport 30567 -j DROP' | while read l; do
+        iptables -D ${l#-A } && log "firewall rule taken away: $l"
+    done
+}
+
+give_back() {
+    for d in /sys/bus/usb/devices/*; do
+        [ "$(cat $d/idVendor 2>/dev/null)" = 05ac ] || continue
+        [ -f $d/uevent ] || continue
+        echo remove >$d/uevent
+        udevadm settle --timeout=10 2>/dev/null
+        sleep 2
+        echo add >$d/uevent
+        udevadm settle --timeout=10 2>/dev/null
+        log "iPhone given back to the unit ($d)"
+    done
+}
+
+keep_log() {   # the last three sessions on the flash, each 2 MB at most
+    set -- $(ls -l "$1" 2>/dev/null)
+    [ -n "$5" ] && [ "$5" -le 2097152 ] || return 0
+    mv -f $V/logs/session-2.log $V/logs/session-3.log 2>/dev/null
+    mv -f $V/logs/session-1.log $V/logs/session-2.log 2>/dev/null
+    cp -f "$L" $V/logs/session-1.log 2>/dev/null
+}
+
+stop() {
+    log "stopping"
+    [ -n "$child" ] && kill $child 2>/dev/null
+    i=0
+    while [ -n "$child" ] && [ -d /proc/$child ] && [ $i -lt 15 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    leftovers
+    guard_off
+    firewall_undo
+    iphone >/dev/null && give_back
+    log "stopped"
+    exit 0
+}
+trap stop TERM INT HUP
+
+# nothing of ours before the unit has been up 60 s (its own services first; /var/local mounted)
+while :; do
+    read up rest </proc/uptime
+    [ ${up%%.*} -ge 60 ] && break
+    sleep 2
+done
+mkdir -p $V/state $V/logs
+OEM=bmw
+[ -f $V/oem ] && OEM=$(cat $V/oem)
+log "started (car icon: $OEM)"
+leftovers
+guard_off
+firewall_undo
+fails=0
+n=0
+for f in $R/session-*.log; do   # a restart of the service (the test app stops and starts it): numbering goes on
+    [ -f "$f" ] || continue
+    x=${f##*session-}
+    x=${x%.log}
+    [ "$x" -gt "$n" ] 2>/dev/null && n=$x
+done
+while :; do
+    if ! iphone >/dev/null; then
+        fails=0
+        sleep 1
+        continue
+    fi
+    if [ $fails -ge 3 ]; then
+        sleep 2
+        continue
+    fi
+    n=$((n + 1))
+    L=$R/session-$n.log
+    rm -f $R/session-$((n - 3)).log
+    log "iPhone in: CarPlay session $n"
+    guard_on || log "the guard rule could not be written"
+    firewall_undo
+    LD_LIBRARY_PATH=/usr/lib:/usr/local/lib $D/entry_carplay --display --touch --knob --alsa-out entertainment \
+        --alsa-mic mic1 --oem $OEM --state $V/state --udev-hold >$L 2>&1 &
+    child=$!
+    wait $child
+    rc=$?
+    child=
+    leftovers
+    guard_off
+    firewall_undo
+    keep_log $L
+    if iphone >/dev/null; then
+        fails=$((fails + 1))
+        log "session $n ended with the iPhone still in (exit $rc, failure $fails of 3)"
+        give_back
+        sleep 5
+    else
+        fails=0
+        log "session $n ended: iPhone out (exit $rc)"
+    fi
+done

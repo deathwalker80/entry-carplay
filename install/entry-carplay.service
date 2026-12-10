@@ -1,0 +1,12 @@
+[Unit]
+Description=Entry CarPlay (wired CarPlay, DeathWalkeR)
+
+[Service]
+Type=simple
+ExecStart=/bin/sh /opt/entry-carplay/entry-carplay-supervisor
+Restart=no
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

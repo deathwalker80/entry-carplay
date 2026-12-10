@@ -1,0 +1,22 @@
+#!/bin/sh
+# fake LayerManagerControl (GENIVI print format) with state in /tmp/fakeivi
+S=/tmp/fakeivi; mkdir -p $S; [ -f $S/order ] || echo "0 4000" > $S/order
+echo "$*" >> $S/calls.log
+[ -f $S/broken ] && { echo "Error: failed to get properties"; exit 1; }
+case "$1 $2" in
+"get layer")
+  echo "layer $3 (0x$(printf %x $3))"
+  echo "---------------------------------------"
+  echo "- destination region:   x=0, y=0, w=800, h=480"
+  echo "- visibility:           $(cat $S/layervis 2>/dev/null || echo 1)"
+  printf -- "- surface render order: "; for i in $(cat $S/order); do printf "%d(0x%x), " $i $i; done; echo
+  exit 0;;
+"get surface")
+  [ -f $S/surface_$3 ] && { echo "surface $3 (0x$(printf %x $3))"; echo "- visibility: 0"; exit 0; }
+  echo "failed to get surface"; exit 1;;
+"set layer")
+  echo "$6" | tr ',' ' ' > $S/order; exit 0;;
+"set surface")
+  exit 0;;
+esac
+exit 1
