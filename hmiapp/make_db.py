@@ -71,9 +71,9 @@ def main():
             body = "100000=%s\n" % name + "".join("%d=%s\n" % (k, texts[k]) for k in sorted(texts))
             add(z, lang + ".txt", body.encode("utf-8"))
     with zipfile.ZipFile(out / "EntryCarPlay_ALL_Images.zip", "w") as z:
-        add(z, "55001.png", (res / "carplay_row_icon_63x54.png").read_bytes())
-        add(z, "55002.png", (res / "carplay_content_preview_549x484.png").read_bytes())
-        add(z, "55003.png", clear_png(549, 484))
+        add(z, "59001.png", (res / "carplay_row_icon_63x54.png").read_bytes())
+        add(z, "59002.png", (res / "carplay_content_preview_549x484.png").read_bytes())
+        add(z, "59003.png", clear_png(549, 484))
     print("wrote EntryCarPlay_ALL_Texts.zip, EntryCarPlay_ALL_Images.zip in", out)
 
 
