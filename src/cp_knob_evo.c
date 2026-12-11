@@ -1,7 +1,7 @@
 /* entry_carplay: the EntryEvo's iDrive controller to CarPlay (--knob), and a read-only look at it (--knob-probe).
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 DeathWalkeR
- * Modified 2026 (contribution): a copy of the audio stream manager F3.08 (its AUDIO_ALLOCATE answers).
+ * Modified 2026 (contribution): a copy of the audio stream manager F3.08 (its AUDIO_ALLOCATE answers); knob_key.
  *
  * The controller is a MOST device (FBlock 0xE5). The head unit's vmostd hands copies of its status messages to any
  * client that registers as a "shadow" of that FBlock; the BMW HMI keeps receiving everything, nothing is ever sent to
@@ -373,6 +373,13 @@ static volatile int g_send_run;     /* the sender of the key lines */
 /* who wants the reader: the session's screen (the controller) and the car's sound (the source, cp_source_evo.c) */
 static volatile int g_screen_user, g_audio_user;
 static int g_source_on, g_source_tried;   /* the reader's thread only */
+
+/* a key line from another part (the steering wheel keys that reach CarPlay's source, cp_source_evo.c): the same queue,
+ * so the vMOST reader never waits for AirPlay */
+void knob_key(const char* line)
+{
+    queue(line);
+}
 
 static void* sender_thread(void* arg)
 {
