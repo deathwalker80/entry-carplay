@@ -27,6 +27,35 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | works |
 | The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | written, not installed yet |
 
+### In a car (contribution, 2026-12-11)
+
+Tried in a car: an EntryEvo with software `202003311616`, 1280x480 touchscreen, no Wi-Fi, Apple chip 2.0C (i2c-0, 0x10),
+an iPhone 13 with iOS 27.2:
+
+| | Car result |
+|---|---|
+| Pairing, authentication with the chip, CarPlay session, picture, touchscreen, iDrive controller | works |
+| The installed service, after the ignition off and on | works (CarPlay on the screen about 6 s after the 60 s wait) |
+| **Sound to the speakers** (`--car-audio`): music `0x315`, navigation prompts `0x31A` | **works**, with the two fixes below; the radio comes back at the end |
+| Steering wheel arrows: next / previous track | works |
+| Steering wheel voice button to Siri, Siri's own route `0x319` | not tried; the car refused `0x319` (ErrorAck `07 01 03 19`) |
+
+What it took, read in the factory `CARPLAY` (its exported names):
+
+- after `BuildHighSyncConnection`, the car asks the source `RequestConnection` (AuxiliaryInput `0xce5`, StartResultAck
+  `[handle][requester][connection][class]`); the factory program answers ResultAck `[handle][requester][1]`
+  (`CSimAuxiliaryInput::onRequestConnection_startResultAck`, `RcvRequestConnection`). Answered with an error, the
+  connection is never granted;
+- the audio stream manager's answer to `AUDIO_ALLOCATE` (`0xF3.08`, `0x200`) reaches the program only with a shadow of
+  `0xF3.08` (`vmostFblockShadowRegister`), as for the ConnectionMaster; without it the Allocate times out
+  (ConnectionMaster ErrorAck `20 c3`);
+- while CarPlay is the source, the steering wheel arrows come to the source as `TrackInformation` (`0x434`) Increment
+  (op 3, right) / Decrement (op 4, left) `[steps u32]`, and the voice button as `AuxIn_CarPlayControllerInput`
+  (`0xcd3`, Set, its last byte = PTT); not from `ControlElementsMFL` `0x15.02` `SearchSwitch1`, which stayed at 3.
+
+On a 1280x480 screen the picture is stretched unless the size is given: `--width 1280 --height 480 --mm 209 78`
+(added to the line of `entry_carplay` in the supervisor).
+
 ### Sound to the speakers
 
 Without Wi-Fi the unit's own CarPlay program (`CARPLAY`) does not run, and with it goes the source the car's

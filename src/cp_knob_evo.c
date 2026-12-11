@@ -1,6 +1,7 @@
 /* entry_carplay: the EntryEvo's iDrive controller to CarPlay (--knob), and a read-only look at it (--knob-probe).
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 DeathWalkeR
+ * Modified 2026 (contribution): a copy of the audio stream manager F3.08 (its AUDIO_ALLOCATE answers); knob_key.
  *
  * The controller is a MOST device (FBlock 0xE5). The head unit's vmostd hands copies of its status messages to any
  * client that registers as a "shadow" of that FBlock; the BMW HMI keeps receiving everything, nothing is ever sent to
@@ -373,6 +374,13 @@ static volatile int g_send_run;     /* the sender of the key lines */
 static volatile int g_screen_user, g_audio_user;
 static int g_source_on, g_source_tried;   /* the reader's thread only */
 
+/* a key line from another part (the steering wheel keys that reach CarPlay's source, cp_source_evo.c): the same queue,
+ * so the vMOST reader never waits for AirPlay */
+void knob_key(const char* line)
+{
+    queue(line);
+}
+
 static void* sender_thread(void* arg)
 {
     char l[24];
@@ -556,7 +564,7 @@ static void* knob_thread(void* arg)
 {
     static const uint8_t INSTANCES[] = {0x01, 0x03, 0x05};   /* NavStartup 01, HmiMain3D 03 and 05 (Jiraiya43) */
     uint8_t registered[3];
-    int nreg = 0, fd = -1, older = 0, rc, cm_registered = 0;
+    int nreg = 0, fd = -1, older = 0, rc, cm_registered = 0, sasm_registered = 0;
     long long table_at = 0;
     unsigned i;
     long long asked;
@@ -583,6 +591,10 @@ static void* knob_thread(void* arg)
             cm_registered = 1;
         say("audio routes: table read: %s", get_fb(FB_CONNECTION_MASTER, 0x00, 0xc03, whole, 2) ? "refused" : "sent");
         table_at = ms_now();
+        /* the audio stream manager's answers (AUDIO_ALLOCATE 0x200 for an Allocate of CarPlay's source): vmostd hands
+         * them only to a shadow of F3.08 (car 2026-12-11: no answer seen in 3 s without it, three times) */
+        sasm_registered = linked() && !V.shadow_register(0xf3, 0x08);
+        say("knob: copy of the audio stream manager (f3.08): %s", sasm_registered ? "on" : "refused");
     }
     if (nreg) {
         static const uint16_t F[] = {0xc46, 0xc47, 0xc4f};
@@ -644,6 +656,8 @@ static void* knob_thread(void* arg)
             V.shadow_deregister(FB_CONTROLLER, registered[i]);
     if (cm_registered && linked())
         V.shadow_deregister(FB_CONNECTION_MASTER, 0x00);
+    if (sasm_registered && linked())
+        V.shadow_deregister(0xf3, 0x08);
     if (linked())
         V.disconnect();   /* once, and only while the library still holds the connection */
     V.open = 0;

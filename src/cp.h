@@ -295,6 +295,7 @@ int vmost_watch(int seconds);   /* --vmost-watch: copies of the car's audio FBlo
 void knob_start(void);         /* --knob: while the session's picture is on the screen */
 void knob_forward(int on);     /* 0: only its push held 2 s is watched (the head unit has its own screen) */
 void knob_stop(void);
+void knob_key(const char* line);   /* a key line into the reader's sender queue (any thread) */
 int car_audio_start(void);     /* --car-audio: the vMOST reader on for CarPlay's source (cp_source_evo.c) */
 void car_audio_stop(void);     /* the routes given back, the source deregistered */
 int car_audio_ready(void);     /* registered as 24.70 */

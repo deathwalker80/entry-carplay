@@ -1,6 +1,9 @@
 /* entry_carplay: CarPlay's sound source for the EntryEvo's car audio (vMOST), as the factory CARPLAY is one.
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 DeathWalkeR
+ * Modified 2026 (contribution): RequestConnection 0xce5 answered as the factory CARPLAY does; the steering wheel arrows
+ *   (TrackInformation 0x434) and voice button (AuxIn_CarPlayControllerInput 0xcd3) to CarPlay; every request but
+ *   notifications logged.
  *
  * Without Wi-Fi the factory CARPLAY does not run (CARPLAY.service: ConditionPathExists=/tmp/startup-mgr/wlan), and with
  * it goes the source the car's ConnectionMaster connects to the speakers for CarPlay. What the factory CARPLAY does,
@@ -49,6 +52,9 @@
 #define F_BUILD 0x053
 #define F_REMOVE 0x054
 #define F_TABLE 0xc03
+#define F_TRACK 0x434       /* TrackInformation: the steering wheel arrows */
+#define F_CP_INPUT 0xcd3    /* AuxIn_CarPlayControllerInput: its PTT byte is the voice button */
+#define F_REQCONN 0xce5     /* RequestConnection (BMW, read in the factory CARPLAY) */
 #define OP_GET 0x1
 #define OP_STARTRESULT 0x2
 #define OP_STARTRESULTACK 0x6
@@ -409,9 +415,39 @@ void source_message(const struct source_msg* m, long long now)
     char h[3 * 40 + 1];
     if (m->fblock == AUX_FB && m->inst == AUX_INST && m->op <= 8) {
         hex(h, sizeof(h), m->data, m->len > 40 ? 40 : m->len);
-        slog("<- %04x asks 0x%03x op 0x%x:%s", m->addr, m->fkt, (unsigned)m->op, h);
+        if (m->fkt == 0x001)   /* the car's notification requests (dozens a start): within the 400 lines */
+            slog("<- %04x asks 0x%03x op 0x%x:%s", m->addr, m->fkt, (unsigned)m->op, h);
+        else                   /* every other request, always (the steering wheel keys may come this way) */
+            say("source: <- %04x asks 0x%03x op 0x%x:%s", m->addr, m->fkt, (unsigned)m->op, h);
         if ((m->fkt == F_ALLOCATE || m->fkt == F_DEALLOCATE || m->fkt == F_ACTIVITY) && m->op != OP_STARTRESULT) {
             answer_error(m->addr, m->fkt, 0x04, 0, 0);   /* op type not available, as the factory stub does */
+            return;
+        }
+        /* RequestConnection 0xce5 (StartResultAck [handle][requester u16][connection u16][class]): the car asks the
+         * source to confirm the route it asked for (car 2026-12-11: after BuildHighSyncConnection 0x315, from 0x0100,
+         * "a6 01 ec 00 03 15 00"). Factory CARPLAY (CSimAuxiliaryInput::onRequestConnection_startResultAck ->
+         * RcvRequestConnection) answers ResultAck [handle][requester][1]; an error here left 0x315 never granted. */
+        if (m->fkt == F_REQCONN && m->op == OP_STARTRESULTACK && m->len >= 7) {
+            const uint8_t ok[5] = {m->data[0], m->data[1], m->data[2], m->data[3], 1};
+            put(m->addr, AUX_FB, AUX_INST, F_REQCONN, OP_RESULTACK, ok, 5);
+            return;
+        }
+        /* The steering wheel keys while CarPlay is the source (car 2026-12-11; names from the factory CARPLAY):
+         * TrackInformation 0x434 Increment (op 3) / Decrement (op 4) [steps u32] = the right / left arrow -> next /
+         * previous; AuxIn_CarPlayControllerInput 0xcd3 Set [?][rotary][back][up][down][left][right][PTT]: the PTT
+         * byte = the voice button -> Siri (the controller itself comes to CarPlay from E5, cp_knob_evo.c).
+         * Not answered: an error here did not stop the car sending them, a wrong Status might confuse its display. */
+        if (m->fkt == F_TRACK && (m->op == 0x3 || m->op == 0x4)) {
+            knob_key(m->op == 0x3 ? "K 87 1" : "K 88 1");
+            knob_key(m->op == 0x3 ? "K 87 0" : "K 88 0");
+            return;
+        }
+        if (m->fkt == F_CP_INPUT && m->op == 0x0 && m->len >= 8) {
+            static int ptt;
+            if (m->data[7] != ptt) {
+                ptt = m->data[7] ? 1 : 0;
+                knob_key(ptt ? "K 84 1" : "K 84 0");
+            }
             return;
         }
         if (m->fkt == F_ALLOCATE && m->len >= 1)
