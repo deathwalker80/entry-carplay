@@ -2,6 +2,9 @@
  * a fake touchscreen sending from a fixed port. Checks: the probe reads the touches without taking them; --touch takes
  * them from the HMI while on, gives CarPlay the reports scaled to the screen, and gives them back at the end. Root. */
 #include <arpa/inet.h>
+#include <linux/if_ether.h>
+#include <linux/if_packet.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -16,7 +19,21 @@
 struct cp_options g_opt;
 volatile int g_stop;
 static int fails, reports, last_x = -1, last_y = -1, last_tip = -1;
-void say(const char* fmt, ...) { va_list a; va_start(a, fmt); printf("      "); vprintf(fmt, a); va_end(a); putchar('\n'); fflush(stdout); }
+static char logbuf[1 << 16];
+void say(const char* fmt, ...)
+{
+    va_list a;
+    char line[512];
+    va_start(a, fmt);
+    vsnprintf(line, sizeof(line), fmt, a);
+    va_end(a);
+    printf("      %s\n", line);
+    fflush(stdout);
+    if (strlen(logbuf) + strlen(line) + 2 < sizeof(logbuf)) {
+        strcat(logbuf, line);
+        strcat(logbuf, "\n");
+    }
+}
 long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 void airplay_hid(unsigned uid, const unsigned char* r, unsigned n)
 {
@@ -131,6 +148,80 @@ int main(void)
     usleep(200000);
     check(hmi_got() == 1, "touch off: the HMI has its touches again");
     check(system("iptables -S INPUT | grep -q -e '--dport 30567'") != 0, "no firewall rule left");
+    /* --touch-sniff: the touches on UDP 30567 and a TCP connection to 30502, every packet listed, the HMI untouched */
+    {
+        int ls = socket(AF_INET, SOCK_STREAM, 0), cs = socket(AF_INET, SOCK_STREAM, 0), one = 1, as;
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_family = AF_INET;
+        a.sin_port = htons(30502);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        bind(ls, (struct sockaddr*)&a, sizeof(a));
+        listen(ls, 1);
+        logbuf[0] = 0;
+        pthread_create(&t, 0, sender, 0);
+        {
+            pthread_t st;
+            pthread_create(&st, 0, (void* (*)(void*))touch_sniff, (void*)2);
+            usleep(300000);
+            connect(cs, (struct sockaddr*)&a, sizeof(a));
+            as = accept(ls, 0, 0);
+            send(cs, "\xb0\x04\x80\x02touch", 9, 0);
+            {   /* other traffic: not listed (the kernel filter); IPv6 to 30567: listed */
+                struct sockaddr_in o;
+                struct sockaddr_in6 o6;
+                int u = socket(AF_INET, SOCK_DGRAM, 0), u6 = socket(AF_INET6, SOCK_DGRAM, 0);
+                memset(&o, 0, sizeof(o));
+                o.sin_family = AF_INET;
+                o.sin_port = htons(40000);
+                o.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                sendto(u, "other", 5, 0, (struct sockaddr*)&o, sizeof(o));
+                {   /* the host may have no IPv6: the packet put on the loopback by a packet socket of our own */
+                    unsigned char v6[40 + 8 + 3];
+                    struct sockaddr_ll ll;
+                    int ps6 = socket(AF_PACKET, SOCK_DGRAM, htons(ETH_P_IPV6));
+                    memset(v6, 0, sizeof(v6));
+                    v6[0] = 0x60;
+                    v6[5] = 11;      /* payload length */
+                    v6[6] = 17;      /* UDP */
+                    v6[7] = 64;
+                    v6[23] = 1;      /* ::1 */
+                    v6[39] = 1;      /* ::1 */
+                    v6[40] = 0xa0; v6[41] = 0x28;   /* port 41000 */
+                    v6[42] = 0x77; v6[43] = 0x67;   /* port 30567 */
+                    v6[45] = 11;
+                    memcpy(v6 + 48, "six", 3);
+                    memset(&ll, 0, sizeof(ll));
+                    ll.sll_family = AF_PACKET;
+                    ll.sll_protocol = htons(ETH_P_IPV6);
+                    ll.sll_ifindex = (int)if_nametoindex("lo");
+                    ll.sll_halen = 6;
+                    if (sendto(ps6, v6, sizeof(v6), 0, (struct sockaddr*)&ll, sizeof(ll)) < 0)
+                        perror("ipv6 inject");
+                    close(ps6);
+                }
+                (void)o6;
+                close(u);
+                close(u6);
+            }
+            pthread_join(t, 0);
+            pthread_join(st, 0);
+        }
+        close(cs);
+        close(as);
+        close(ls);
+        n = hmi_got();
+        check(n == 10, "sniff: the HMI got all 10 touches");
+        check(strstr(logbuf, "UDP 127.0.0.1:") && strstr(logbuf, "-> 127.0.0.1:30567 len 112: b0 04 80 02"),
+              "sniff: the touch datagrams listed with their first bytes");
+        check(strstr(logbuf, "-> 127.0.0.1:30502 SYN") && strstr(logbuf, "len 9: b0 04 80 02 74 6f 75 63 68"),
+              "sniff: the TCP connection to 30502 listed (SYN, then the data)");
+        check(!strstr(logbuf, ":40000"), "sniff: other traffic left out by the kernel filter");
+        check(strstr(logbuf, "UDP6 ::1:") && strstr(logbuf, "-> ::1:30567 len 3: 73 69 78"), "sniff: IPv6 to 30567 listed");
+        check(strstr(logbuf, "UDP to 30567:") && strstr(logbuf, "finger contacts decoded") && !strstr(logbuf, " 0 finger contacts"),
+              "sniff: the summary, the touches decoded");
+    }
     if (!fails)
         printf("TOUCH LIVE TEST OK\n");
     return fails ? 1 : 0;

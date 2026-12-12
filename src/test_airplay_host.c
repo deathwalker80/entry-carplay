@@ -72,8 +72,8 @@ int main(int argc, char** argv)
     g_opt.fifo = 0;
     g_opt.input = argv[3];
     g_opt.audio_dump = argv[4];
-    g_opt.audio = 1;
-    g_opt.mic = 1;
+    g_opt.audio = !getenv("NO_AUDIO");   /* NO_AUDIO: as --no-audio (the sound on Bluetooth) */
+    g_opt.mic = g_opt.audio;
     g_opt.aux_source = 0xf6;
     mkdir(argv[1], 0700);
     if (cp_random_init() || net_init() || airplay_identity())

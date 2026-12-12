@@ -197,6 +197,14 @@ static void print_ip(uint32_t ip, char* b, unsigned n)
 }
 
 /* --touch-probe SECONDS: read only, every touch logged with the range seen */
+static void hex16(char* out, const unsigned char* p, unsigned n)
+{
+    unsigned i;
+    out[0] = 0;
+    for (i = 0; i < n && i < 16; ++i)
+        snprintf(out + 3 * i, 4, " %02x", p[i]);
+}
+
 int touch_probe(int seconds)
 {
     static unsigned char buf[2048];
@@ -264,6 +272,199 @@ int touch_probe(int seconds)
     else
         say("touch: panel range x %d..%d, y %d..%d (%llu contacts in %llu datagrams, %u messages without touch "
             "data, %u broken), from %s:%u", minx, maxx, miny, maxy, touches, frames, d.empty, d.broken, ib, sport);
+    return 0;
+}
+
+/* ---- --touch-sniff S: everything of the touchscreen on the unit's network, read only ----
+ * Seen on the bench (2026-12-10): sessions in which not one datagram reached UDP 30567 while the screen was touched,
+ * one in which they came. Here every packet of every interface (a packet socket for all protocols, nothing taken,
+ * nothing sent) that is from or to the touchscreen's address, or to or from port 30567 / 30501 / 30502 in UDP or TCP,
+ * or IPv6 with one of those ports, one line each (2000 lines at most): when, where, which protocol and ports, TCP's
+ * flags, the size and the first 16 bytes; a summary by kind at the end, and how many UDP 30567 datagrams the touch
+ * decoder took for touches. */
+struct sniff_kind {
+    char key[96];
+    unsigned long long n, bytes;
+};
+
+static int sniff_port(unsigned p)
+{
+    return p == TOUCH_PORT || p == TOUCH_SENDER_PORT || p == 30502;
+}
+
+/* the kernel's filter for the sniff: IPv4 from or to the touchscreen; IPv4 or IPv6 UDP / TCP (not a fragment) with
+ * port 30567, 30501 or 30502 on either side. Written with absolute targets, turned into the relative jumps below. */
+static int sniff_filter(int s, uint32_t tip)
+{
+    enum { ACC = 32, REJ = 33 };
+    struct ins { uint16_t code; uint32_t k; int jt, jf; };
+    static const uint16_t LDH = BPF_LD | BPF_H | BPF_ABS, LDW = BPF_LD | BPF_W | BPF_ABS, LDB = BPF_LD | BPF_B | BPF_ABS,
+                          JEQ = BPF_JMP | BPF_JEQ | BPF_K, JSET = BPF_JMP | BPF_JSET | BPF_K;
+    const struct ins p[34] = {
+        /* 0 */ {LDH, (uint32_t)(SKF_AD_OFF + SKF_AD_PROTOCOL), 0, 0},
+        /* 1 */ {JEQ, ETH_P_IP, 3, 2},
+        /* 2 */ {JEQ, ETH_P_IPV6, 21, REJ},
+        /* 3 */ {LDW, 12, 0, 0},
+        /* 4 */ {JEQ, tip, ACC, 5},
+        /* 5 */ {LDW, 16, 0, 0},
+        /* 6 */ {JEQ, tip, ACC, 7},
+        /* 7 */ {LDB, 9, 0, 0},
+        /* 8 */ {JEQ, 17, 10, 9},
+        /* 9 */ {JEQ, 6, 10, REJ},
+        /* 10 */ {LDH, 6, 0, 0},
+        /* 11 */ {JSET, 0x1fff, REJ, 12},
+        /* 12 */ {BPF_LDX | BPF_B | BPF_MSH, 0, 0, 0},
+        /* 13 */ {BPF_LD | BPF_H | BPF_IND, 0, 0, 0},
+        /* 14 */ {JEQ, TOUCH_PORT, ACC, 15},
+        /* 15 */ {JEQ, TOUCH_SENDER_PORT, ACC, 16},
+        /* 16 */ {JEQ, 30502, ACC, 17},
+        /* 17 */ {BPF_LD | BPF_H | BPF_IND, 2, 0, 0},
+        /* 18 */ {JEQ, TOUCH_PORT, ACC, 19},
+        /* 19 */ {JEQ, TOUCH_SENDER_PORT, ACC, 20},
+        /* 20 */ {JEQ, 30502, ACC, REJ},
+        /* 21 */ {LDB, 6, 0, 0},
+        /* 22 */ {JEQ, 17, 24, 23},
+        /* 23 */ {JEQ, 6, 24, REJ},
+        /* 24 */ {LDH, 40, 0, 0},
+        /* 25 */ {JEQ, TOUCH_PORT, ACC, 26},
+        /* 26 */ {JEQ, TOUCH_SENDER_PORT, ACC, 27},
+        /* 27 */ {JEQ, 30502, ACC, 28},
+        /* 28 */ {LDH, 42, 0, 0},
+        /* 29 */ {JEQ, TOUCH_PORT, ACC, 30},
+        /* 30 */ {JEQ, TOUCH_SENDER_PORT, ACC, 31},
+        /* 31 */ {JEQ, 30502, ACC, REJ},
+        /* 32 */ {BPF_RET | BPF_K, 0xffff, 0, 0},
+        /* 33 */ {BPF_RET | BPF_K, 0, 0, 0},
+    };
+    struct sock_filter code[34];
+    struct sock_fprog prog;
+    int i;
+    for (i = 0; i < 34; ++i) {
+        code[i].code = p[i].code;
+        code[i].k = p[i].k;
+        code[i].jt = (uint8_t)(BPF_CLASS(p[i].code) == BPF_JMP ? p[i].jt - (i + 1) : 0);
+        code[i].jf = (uint8_t)(BPF_CLASS(p[i].code) == BPF_JMP ? p[i].jf - (i + 1) : 0);
+    }
+    prog.len = 34;
+    prog.filter = code;
+    return setsockopt(s, SOL_SOCKET, SO_ATTACH_FILTER, &prog, sizeof(prog));
+}
+
+int touch_sniff(int seconds)
+{
+    static unsigned char buf[4096];
+    static struct sniff_kind kinds[64];
+    int nk = 0, s, i;
+    unsigned long long lines = 0, total = 0, touches = 0, udp_frames = 0;
+    struct touch_dec d;
+    struct touch_contact c[TOUCH_MAX_CONTACTS];
+    uint32_t tip;
+    const long long end = ms_now() + seconds * 1000LL;
+    inet_pton(AF_INET, TOUCH_SENDER, &tip);
+    touch_reset(&d);
+    s = socket(AF_PACKET, SOCK_DGRAM, htons(ETH_P_ALL));
+    if (s < 0) {
+        say("touch sniff: no packet socket: %s", strerror(errno));
+        return -1;
+    }
+    if (sniff_filter(s, ntohl(tip))) {   /* in the kernel: CarPlay's own traffic (video) never copied to us */
+        say("touch sniff: the kernel filter not taken (%s): nothing read", strerror(errno));
+        close(s);
+        return -1;
+    }
+    say("touch sniff: every packet of %s and of ports 30567 / 30501 / 30502 (UDP, TCP, IPv4, IPv6) for %d s, "
+        "read only", TOUCH_SENDER, seconds);
+    while (!g_stop && ms_now() < end) {
+        struct pollfd pf;
+        struct sockaddr_ll from;
+        socklen_t fl = sizeof(from);
+        ssize_t n;
+        unsigned proto, l4 = 0, sp = 0, dp = 0, hl = 0, plen = 0, flags = 0;
+        int v6 = 0, keep = 0;
+        char src[48], dst[48], nb[IF_NAMESIZE + 8], what[16], key[96], hexs[3 * 16 + 1];
+        const unsigned char* pl = 0;
+        pf.fd = s;
+        pf.events = POLLIN;
+        if (poll(&pf, 1, 200) <= 0)
+            continue;
+        n = recvfrom(s, buf, sizeof(buf), 0, (struct sockaddr*)&from, &fl);
+        if (n <= 0)
+            continue;
+        proto = ntohs(from.sll_protocol);
+        src[0] = dst[0] = 0;
+        if (proto == ETH_P_IP && n >= 20 && (buf[0] >> 4) == 4) {
+            uint32_t a, b;
+            hl = (unsigned)(buf[0] & 0x0f) * 4;
+            l4 = buf[9];
+            memcpy(&a, buf + 12, 4);
+            memcpy(&b, buf + 16, 4);
+            inet_ntop(AF_INET, buf + 12, src, sizeof(src));
+            inet_ntop(AF_INET, buf + 16, dst, sizeof(dst));
+            keep = a == tip || b == tip;
+        } else if (proto == ETH_P_IPV6 && n >= 40 && (buf[0] >> 4) == 6) {
+            v6 = 1;
+            hl = 40;
+            l4 = buf[6];   /* no extension headers followed */
+            inet_ntop(AF_INET6, buf + 8, src, sizeof(src));
+            inet_ntop(AF_INET6, buf + 24, dst, sizeof(dst));
+        } else
+            continue;
+        if ((l4 == 17 || l4 == 6) && (unsigned)n >= hl + 8) {
+            sp = (unsigned)((buf[hl] << 8) | buf[hl + 1]);
+            dp = (unsigned)((buf[hl + 2] << 8) | buf[hl + 3]);
+            keep |= sniff_port(sp) || sniff_port(dp);
+            if (l4 == 17) {
+                pl = buf + hl + 8;
+                plen = (unsigned)n - hl - 8;
+            } else if ((unsigned)n >= hl + 20) {
+                const unsigned off = (unsigned)(buf[hl + 12] >> 4) * 4;
+                flags = buf[hl + 13];
+                if ((unsigned)n >= hl + off) {
+                    pl = buf + hl + off;
+                    plen = (unsigned)n - hl - off;
+                }
+            }
+        }
+        if (!keep)
+            continue;
+        ++total;
+        snprintf(what, sizeof(what), "%s%s", l4 == 17 ? "UDP" : l4 == 6 ? "TCP" : l4 == 1 ? "ICMP" : "proto", v6 ? "6" : "");
+        if (l4 != 17 && l4 != 6 && l4 != 1)
+            snprintf(what + strlen(what), sizeof(what) - strlen(what), " %u", l4);
+        snprintf(key, sizeof(key), "%s %s %s:%u -> %s:%u", ifname(from.sll_ifindex, nb), what, src, sp, dst, dp);
+        for (i = 0; i < nk && strcmp(kinds[i].key, key); ++i)
+            ;
+        if (i == nk && nk < 64) {
+            snprintf(kinds[nk].key, sizeof(kinds[nk].key), "%s", key);
+            ++nk;
+        }
+        if (i < nk) {
+            ++kinds[i].n;
+            kinds[i].bytes += plen;
+        }
+        if (l4 == 17 && dp == TOUCH_PORT && !v6 && plen) {   /* what the touch decoder makes of it */
+            int got = -1;
+            ++udp_frames;
+            if (touch_feed(&d, pl, plen, c, TOUCH_MAX_CONTACTS, &got) > 0 && got > 0)
+                touches += (unsigned)got;
+        }
+        if (lines < 2000) {
+            hex16(hexs, pl, plen);
+            say("sniff: %s %s%s%s%s%s%slen %u:%s", key,
+                from.sll_pkttype == PACKET_OUTGOING ? "(out) " : "",
+                l4 == 6 && (flags & 0x02) ? "SYN " : "", l4 == 6 && (flags & 0x01) ? "FIN " : "",
+                l4 == 6 && (flags & 0x04) ? "RST " : "", l4 == 6 && (flags & 0x10) ? "ACK " : "",
+                l4 == 6 && (flags & 0x08) ? "PSH " : "", plen, hexs);
+            if (++lines == 2000)
+                say("sniff: 2000 lines, the rest counted only");
+        }
+    }
+    close(s);
+    say("touch sniff: %llu packets in %d s", total, seconds);
+    for (i = 0; i < nk; ++i)
+        say("touch sniff: %6llu packets, %8llu bytes: %s", kinds[i].n, kinds[i].bytes, kinds[i].key);
+    say("touch sniff: UDP to %d: %llu datagrams, %llu finger contacts decoded (%u messages without touch data, %u broken)",
+        TOUCH_PORT, udp_frames, touches, d.empty, d.broken);
     return 0;
 }
 

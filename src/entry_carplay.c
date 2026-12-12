@@ -161,7 +161,7 @@ static int usage(void)
                     "[--stop-after acp|usb|iap2|net|airplay|video [--seconds N]] "
                     "[--pcap FILE] [--dump FILE] [--audio-dump DIR] [--no-audio] [--no-mic] [--fps N] [--knob-invert] "
                     "[--state DIR] [--fifo PATH|none] [--input PATH] [--acp-bus N] [--acp-addr 0xNN] "
-                    "[--width W] [--height H] [--mm W H] [--udev-hold] [--touch [--touch-panel W H]] [--knob] [--touch-probe S] [--knob-probe S] [--input-probe S] [--alsa-out PCM] [--alsa-mic PCM] [--audio-level PCM] [--mic-gain N] [--audio-test S] [--oem bmw|mini] [--ui DIR] [--vmost-watch S] [--car-audio] [--audio-route-test S]\n");
+                    "[--width W] [--height H] [--mm W H] [--udev-hold] [--touch [--touch-panel W H]] [--knob] [--touch-probe S] [--knob-probe S] [--input-probe S] [--alsa-out PCM] [--alsa-mic PCM] [--audio-level PCM] [--mic-gain N] [--audio-test S] [--oem bmw|mini] [--ui DIR] [--vmost-watch S] [--car-audio] [--audio-route-test S] [--touch-sniff S]\n");
     return 2;
 }
 
@@ -246,7 +246,7 @@ int main(int argc, char** argv)
     static const char* steps[] = {"", "usb", "iap2", "net", "airplay", "video"};
     int scan = 0, acp_only = 0, hold = 0, probe = 0;
     const char* show = 0;
-    int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0;
+    int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0, sniff_seconds = 0;
     struct iap2_carplay cp;
     struct stream* carkit;
     char mac[20];
@@ -302,6 +302,9 @@ int main(int argc, char** argv)
                 return 2;
             }
             g_opt.oem = v;
+            ++i;
+        } else if (!strcmp(a, "--touch-sniff") && v) {
+            sniff_seconds = atoi(v);
             ++i;
         } else if (!strcmp(a, "--car-audio")) {
             g_opt.car_audio = 1;
@@ -421,6 +424,8 @@ int main(int argc, char** argv)
         return display_pipe((unsigned)g_opt.width, (unsigned)g_opt.height) ? 1 : 0;
     if (watch_seconds > 0)
         return vmost_watch(watch_seconds) ? 1 : 0;
+    if (sniff_seconds > 0)
+        return touch_sniff(sniff_seconds) ? 1 : 0;
     if (route_seconds > 0)
         return audio_route_test(g_opt.alsa_out ? g_opt.alsa_out : "entertainment", route_seconds) ? 1 : 0;
     if (tone_seconds > 0)

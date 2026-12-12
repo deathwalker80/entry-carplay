@@ -207,6 +207,7 @@ void touch_reset(struct touch_dec* d);
  * -1 when none had any */
 int touch_feed(struct touch_dec* d, const unsigned char* p, unsigned n, struct touch_contact* out, int max, int* got);
 int touch_probe(int seconds);   /* --touch-probe: read only */
+int touch_sniff(int seconds);   /* --touch-sniff S: every packet of the touchscreen, read only */
 void touch_start(void);         /* --touch: while the session's picture is on the screen */
 void touch_stop(void);
 

@@ -32,6 +32,10 @@
 #define DEVICE_ID "02:00:00:00:00:02"
 #define BT_ID "02:00:00:00:00:01"
 #define FEATURES 0x615653aee2ULL
+/* the audio bits of FEATURES: cleared with --no-audio, with no audioFormats / audioLatencies, CarPlay offers no audio
+ * and the iPhone keeps its sound on its Bluetooth link to the car (the car's own Bluetooth source plays it; DiPlay's
+ * disableAudioOutput, as oguzkarcan's EntryNav2-CarPlay with audio_output=bluetooth) */
+#define FEATURES_AUDIO 0x10004540a00ULL
 #define PLIST "application/x-apple-binary-plist"
 
 /* ---- our identity (persistent: state file airplay-identity) and the iPhones paired with us (airplay-pairings) ---- */
@@ -501,7 +505,7 @@ static struct bp* info_plist(void)
     struct bp *modes, *list, *disp, *area, *safe;
     const unsigned long long mic = g_opt.mic ? F_MIC : 0;
     bp_set(d, "sourceVersion", bp_str(SOURCE_VERSION));
-    bp_set(d, "features", bp_uint(FEATURES));
+    bp_set(d, "features", bp_uint(g_opt.audio ? FEATURES : FEATURES & ~FEATURES_AUDIO));
     bp_set(d, "statusFlags", bp_int(4));
     bp_set(d, "model", bp_str("NBT"));
     bp_set(d, "manufacturer", bp_str("BMW"));
@@ -1568,5 +1572,7 @@ int airplay_start(unsigned short port)
         return -1;
     pthread_detach(t);
     say("airplay: listening on port %u", bound);
+    if (!g_opt.audio)
+        say("airplay: no CarPlay audio offered: the iPhone keeps its sound on Bluetooth (the car's Bluetooth source)");
     return 0;
 }

@@ -6,10 +6,12 @@ screen, otherwise its menu says to plug the iPhone in; the menu also turns the s
 chooses the BMW or MINI car icon. While CarPlay is on the screen it keeps iDrive on a blank page underneath. It talks to
 the CarPlay service only through files (`cp_contract.hpp`) and never waits for it.
 
-**Not installed yet.** Its name, folder and ids are apart from Jiraiya43's and the other EntryNav2 plugins on GitHub
-(oguzkarcan's EntryNav2-CarPlay uses `Plugins/EntryCarPlay`, so this one is `EntryCarPlayDW`): connector 212
-(`EntryCarPlayDW.manifest`), entry button 32754, images 59001-59003, in the Media menu after focus 2270 as Android
-Auto's row. Still to be checked against HmiMain3D before the first install.
+**Works on the bench** (12 Dec 2026, EntryEvo without Wi-Fi: iDrive came back up steady with the plugin loaded, the
+row shows the CarPlay icon and brings CarPlay back; Android Auto's row still there), under its earlier name and folder
+`EntryCarPlay`; renamed since, the renamed one not tried yet, nor a car. Its name,
+folder and ids are apart from Jiraiya43's and the other EntryNav2 plugins on GitHub (oguzkarcan's EntryNav2-CarPlay
+uses `Plugins/EntryCarPlay`, so this one is `EntryCarPlayDW`): connector 212 (`EntryCarPlayDW.manifest`), entry button
+32754, images 59001-59003, in the Media menu after focus 2270 as Android Auto's row.
 
 ## License
 

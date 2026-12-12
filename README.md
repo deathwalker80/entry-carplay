@@ -18,14 +18,14 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 |---|---|
 | Pairing, iAP2 with the unit's Apple chip (i2c-0, 0x10), CarPlay session | works |
 | CarPlay's picture on the unit's screen | works |
-| Touchscreen | works (the touches go to CarPlay only while it is on screen) |
+| Touchscreen | works, but only from about 2 minutes after the unit's start: before that the touchscreen sends nothing (bench, 12 Dec: 0 touches up to 114 s, then touches at 133 s); the cause is not found yet. The touches go to CarPlay only while it is on screen |
 | iDrive controller (turn, push, MENU) | works |
 | Car icon in CarPlay (BMW or MINI): back to iDrive; controller held 2 s: back to CarPlay | works; the return after the iPhone ended the picture (bench, 0.0.17) fixed, not tried yet |
 | iPhone given back to the unit at the end (its own music over USB works again, no cable unplugged) | works |
 | **Sound to the speakers** | **not yet**: written, tried on the PC only (`--car-audio`, below) |
 | Microphone (Siri, calls) | not tried (the bench has no microphone) |
 | The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | works |
-| The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | written, not installed yet |
+| The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | works on the bench (12 Dec, under its earlier folder `Plugins/EntryCarPlay`: iDrive back up with the plugin loaded, the row with its icon brings CarPlay back); renamed `EntryCarPlayDW` since, not tried yet; not in a car yet |
 
 ### Sound to the speakers
 
@@ -74,17 +74,20 @@ devices alone and CarPlay takes only them: one phone each.
 | `--alsa-out NAME`, `--alsa-mic NAME` | Sound and microphone on the unit's ALSA devices | Nothing |
 | `--car-audio` | CarPlay's sound on the car's routing (see above) | vMOST: the block 0x24.0x70 registered and the routes asked while it runs, all given back at the end |
 | `--audio-route-test S` | The bench test of the above, with a tone | The same, for S seconds and a few more |
+| `--no-audio` | CarPlay offers no sound (no audio features, formats or latencies): the iPhone keeps it on Bluetooth | Nothing |
 | `--ui DIR` | State and control files for the iDrive menu | RAM only |
 | `--oem bmw\|mini` | The car icon in CarPlay | Nothing |
 | `--udev-hold` | Keeps the unit's `99-ipod.rules` from putting the iPhone back into its iPod configuration while it runs | RAM only, undone at the end |
 | `--state DIR` | Where the pairing is kept (default `/tmp/entry-cp/state`, RAM) | That folder |
-| `--vmost-watch S`, `--input-probe S`, `--audio-test S` | Read-only probes for the development | Nothing |
+| `--vmost-watch S`, `--input-probe S`, `--audio-test S`, `--touch-sniff S` | Read-only probes for the development | Nothing |
 
 ## The iDrive menu row (`hmiapp/`)
 
 An iDrive app (a plugin of `HmiMain3D`) for an "Apple CarPlay" row in the Media menu, next to Android Auto's: it shows
 CarPlay again, and holds the options (start with the iPhone, car icon). It is a separate program, built on Jiraiya43's
-iDrive app framework, under the PolyForm Noncommercial License 1.0.0 (`hmiapp/README.md`). Not installed yet.
+iDrive app framework, under the PolyForm Noncommercial License 1.0.0 (`hmiapp/README.md`). Installed in
+`/opt/hmi/data/ro/Plugins/EntryCarPlayDW`. It worked on the bench under its earlier name and folder
+(`Plugins/EntryCarPlay`); the renamed one and a car are not tried yet.
 
 ## Build
 
