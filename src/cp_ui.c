@@ -6,7 +6,10 @@
  * --ui DIR: what the iDrive plugin "Apple CarPlay" (Media menu, a separate program) and this program share, files only:
  *   DIR/state    one word, written whole (rename): starting, shown (CarPlay's picture on the screen), hidden (the head
  *                unit's own screen on top: the car icon); the supervisor writes idle when no session runs
- *   DIR/control  a FIFO the plugin writes "show" into (opened by it without waiting): CarPlay back on the screen
+ *   DIR/control  a FIFO the plugin writes into (opened by it without waiting): "show" puts CarPlay back on the screen;
+ *                "stop" (the menu's "Stop Apple CarPlay") writes DIR/stopped and ends the session as SIGTERM does: the
+ *                supervisor gives the iPhone back to the unit and starts no session while DIR/stopped is there (it takes
+ *                it away when the iPhone is unplugged; the plugin takes it away for "Open Apple CarPlay")
  * Nothing here waits for the plugin; the plugin never waits for this program.
  */
 #include "cp.h"
@@ -81,6 +84,17 @@ static void* control_thread(void* arg)
             if (!strcmp(line, "show")) {
                 say("ui: the iDrive menu asks for CarPlay");
                 airplay_screen_back();
+            } else if (!strcmp(line, "stop")) {
+                char path[160];
+                FILE* f;
+                snprintf(path, sizeof(path), "%s/stopped", g_dir);
+                f = fopen(path, "w");
+                if (f) {
+                    fputs("menu\n", f);
+                    fclose(f);
+                }
+                say("ui: the iDrive menu stops CarPlay (%s %s): the session ends", path, f ? "written" : "NOT written");
+                g_stop = 1;
             } else if (line[0])
                 say("ui: unknown command ignored");
             have -= (size_t)(nl + 1 - line);

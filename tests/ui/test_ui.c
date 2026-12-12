@@ -1,4 +1,5 @@
-/* Host test of cp_ui.c: the state file written whole, "show" read from the FIFO, a writer that does not wait. */
+/* Host test of cp_ui.c: the state file written whole, "show" and "stop" read from the FIFO, a writer that does not
+ * wait. */
 #include "../../src/cp.h"
 
 #include <errno.h>
@@ -62,6 +63,25 @@ int main(void)
     for (i = 0; i < 50 && g_back < 2; ++i)
         usleep(20000);
     CHECK(g_back == 2);
+    CHECK(!g_stop);
+    /* the menu's "Stop Apple CarPlay": DIR/stopped written, then the session told to end */
+    fd = open(fifo, O_WRONLY | O_NONBLOCK);
+    CHECK(fd >= 0);
+    CHECK(write(fd, "stop\n", 5) == 5);
+    close(fd);
+    for (i = 0; i < 50 && !g_stop; ++i)
+        usleep(20000);
+    CHECK(g_stop == 1);
+    snprintf(fifo, sizeof(fifo), "%s/stopped", dir);
+    {
+        FILE* f = fopen(fifo, "r");
+        char b[16] = "";
+        CHECK(f);
+        CHECK(fgets(b, sizeof(b), f) && !strcmp(b, "menu\n"));
+        fclose(f);
+    }
+    CHECK(g_back == 2);
+    snprintf(fifo, sizeof(fifo), "%s/control", dir);
     ui_stop();
     /* no reader any more: the plugin's open fails at once (ENXIO), it never waits */
     fd = open(fifo, O_WRONLY | O_NONBLOCK);

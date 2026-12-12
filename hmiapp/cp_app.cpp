@@ -7,8 +7,13 @@
 //
 // What it does, and nothing more:
 //   - the entry button opens CarPlay when an iPhone is connected (a "show" to the service), else the app's menu;
-//   - the menu: "Show CarPlay" (or "Plug the iPhone in" without one), "Start CarPlay when the iPhone is plugged in",
-//     "MINI icon in CarPlay", and the state;
+//   - the menu, as Jiraiya43's: "Open Apple CarPlay" (or "Plug the iPhone in" without one; after a stop it lets the
+//     service start CarPlay again), "Stop Apple CarPlay" (a "stop" to the service: the iPhone back to the unit until it
+//     is unplugged), "Start automatically", "USB cable instead of wireless" (only in the menu of a unit whose CarPlay
+//     says it can work wireless: none today), "Keep logs" (3 sessions, or the last one), "Copy logs to USB stick" (a
+//     request the supervisor carries out), and the state (or the copy's result for a while);
+//   - at its start, the brand as iDrive is coded (cp_coding.hpp, as Jiraiya43's Android Auto reads it): "mini" or "bmw"
+//     in the service's oem file, for CarPlay's car icon; not read, the file is left as the installation wrote it;
 //   - while CarPlay is on the screen, iDrive is kept on the blank page (13), so that the controller, which the head
 //     unit also gets, moves nothing under the picture; when CarPlay leaves the screen (its car icon), the menu again.
 // Everything with the service goes through files (cp_contract.hpp), opened without waiting: iDrive's thread never
@@ -25,6 +30,7 @@
 
 #include "app_log.hpp"
 #include "bmw_framework.hpp"
+#include "cp_coding.hpp"
 #include "cp_contract.hpp"
 #include "cp_ids.hpp"
 #include "guard_file.hpp"
@@ -49,7 +55,12 @@ bool g_blankVisible = false;  // state 13 visible, as its handler last said
 bool g_menuVisible = false;
 char g_lastState[16] = "";
 unsigned g_entryText = 0, g_showText = 0, g_stateText = 0;
-int g_startOnShown = -1, g_miniShown = -1;
+int g_startOnShown = -1, g_usbShown = -1, g_keepShown = -1;
+long g_copyAskedAt = 0;   // monoSeconds of the last copy request (0: none)
+long g_copyResultAt = 0;  // monoSeconds the result was first seen
+unsigned g_copyText = 0;  // kTextCopy* while it is shown
+const long kCopyWaitS = 60;     // no result in a minute: failed
+const long kCopyShownS = 15;    // the result stays on the state row this long
 
 const char* bootId() {
     static char id[kBootIdMax] = "";
@@ -99,16 +110,59 @@ bool connected(const char* state) {
     return !strcmp(state, "shown") || !strcmp(state, "hidden");
 }
 
-// "show" to the service's FIFO, without waiting: false when no session reads it.
-bool sendShow() {
+// A command ("show", "stop") to the service's FIFO, without waiting: false when no session reads it.
+bool sendCommand(const char* cmd) {
     int fd = open(contract::kControl, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-        alog("show: no CarPlay session to tell (%s, errno %d)", contract::kControl, errno);
+        alog("%s: no CarPlay session to tell (%s, errno %d)", cmd, contract::kControl, errno);
         return false;
     }
-    ssize_t w = write(fd, "show\n", 5);
+    char line[16];
+    const int n = snprintf(line, sizeof(line), "%s\n", cmd);
+    ssize_t w = write(fd, line, static_cast<size_t>(n));
     close(fd);
-    return w == 5;
+    return w == n;
+}
+
+bool sendShow() {
+    return sendCommand("show");
+}
+
+bool wirelessMenu() {
+    return fileExists(contract::kWirelessAvailable);
+}
+
+// The copy's result, while it is to be shown: a kTextCopy* text, else 0.
+unsigned copyText() {
+    if (!g_copyAskedAt) {
+        return 0;
+    }
+    const long now = monoSeconds();
+    if (g_copyResultAt) {
+        if (now - g_copyResultAt < kCopyShownS) {
+            return g_copyText;
+        }
+        g_copyAskedAt = g_copyResultAt = 0;
+        g_copyText = 0;
+        return 0;
+    }
+    char b[16] = "";
+    int fd = open(contract::kCopyResult, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd >= 0) {
+        ssize_t n = read(fd, b, sizeof(b) - 1);
+        b[n > 0 ? n : 0] = '\0';
+        close(fd);
+    }
+    if (b[0]) {
+        g_copyText = !strncmp(b, "ok", 2) ? kTextCopyOk : !strncmp(b, "nostick", 7) ? kTextCopyNoStick : kTextCopyError;
+    } else if (now - g_copyAskedAt >= kCopyWaitS) {
+        g_copyText = kTextCopyError;
+    } else {
+        return kTextCopying;
+    }
+    alog("copy of the logs: %s", b[0] ? b : "no result in time");
+    g_copyResultAt = now;
+    return g_copyText;
 }
 
 void writeSetting(const char* path, const char* content) {
@@ -133,17 +187,27 @@ void writeSetting(const char* path, const char* content) {
     rename(tmp, path);
 }
 
-bool miniIcon() {
+// The brand as iDrive is coded, to the oem file the service reads at each session (CarPlay's car icon).
+void writeBrand() {
+    const int mini = idriveBrandMini();
+    if (mini < 0) {
+        alog("brand: not read, the oem file left as it is");
+        return;
+    }
+    const char* want = mini ? "mini" : "bmw";
     char b[8] = "";
     int fd = open(contract::kOem, O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         ssize_t n = read(fd, b, sizeof(b) - 1);
-        if (n > 0) {
-            b[n] = '\0';
-        }
+        b[n > 0 ? n : 0] = '\0';
         close(fd);
     }
-    return !strncmp(b, "mini", 4);
+    b[strcspn(b, "\r\n")] = '\0';
+    if (strcmp(b, want)) {
+        writeSetting(contract::kOem, mini ? "mini\n" : "bmw\n");
+    }
+    alog("brand: %s as iDrive is coded (oem file %s%s)", mini ? "MINI" : "BMW", b[0] ? b : "missing",
+         strcmp(b, want) ? ", rewritten" : "");
 }
 
 // The menu's rows as they are now.
@@ -153,21 +217,30 @@ void showMenu(bmw::PluginApp* app, const char* state) {
         app->updateModel(kStartOnModel, startOn != 0);
         g_startOnShown = startOn;
     }
-    const int mini = miniIcon() ? 1 : 0;
-    if (mini != g_miniShown) {
-        app->updateModel(kMiniModel, mini != 0);
-        g_miniShown = mini;
+    const int usb = fileExists(contract::kWireless) ? 0 : 1;
+    if (usb != g_usbShown) {
+        app->updateModel(kUsbCableModel, usb != 0);
+        g_usbShown = usb;
     }
-    const unsigned show = connected(state) ? kTextShow : kTextPlugIn;
+    const int keep = fileExists(contract::kLogsOne) ? 0 : 1;
+    if (keep != g_keepShown) {
+        app->updateModel(kKeepLogsModel, keep != 0);
+        g_keepShown = keep;
+    }
+    const bool stopped = fileExists(contract::kStopped);
+    const unsigned show = connected(state) || stopped ? kTextOpen : kTextPlugIn;
     if (show != g_showText) {
         bmw::TextID t(show);
-        app->updateModel(kShowRowModel, t);
+        app->updateModel(kOpenRowModel, t);
         g_showText = show;
     }
-    const unsigned st = !startOn               ? kTextStateOff
-                        : connected(state)     ? kTextStateConnected
+    const unsigned copy = copyText();
+    const unsigned st = copy                         ? copy
+                        : !startOn                   ? kTextStateOff
+                        : stopped                    ? kTextStateStopped
+                        : connected(state)           ? kTextStateConnected
                         : !strcmp(state, "starting") ? kTextStateStarting
-                                               : kTextStateIdle;
+                                                     : kTextStateIdle;
     if (st != g_stateText) {
         bmw::TextID t(st);
         app->updateModel(kStateModel, t);
@@ -203,7 +276,7 @@ bool onEntry(void* self, const bmw::Parcel&) {
         if (connected(state)) {
             showCarPlay(app, "entry");
         } else {
-            app->triggerEvent(kEvOpenMenu);
+            app->triggerEvent(wirelessMenu() ? kEvOpenMenuWireless : kEvOpenMenu);
         }
     } catch (abi::__forced_unwind&) {
         throw;
@@ -213,22 +286,71 @@ bool onEntry(void* self, const bmw::Parcel&) {
     return true;
 }
 
-bool onShowRow(void* self, const bmw::Parcel&) {
+bool onOpenRow(void* self, const bmw::Parcel&) {
     try {
         if (!g_runApp || !self) {
             return true;
         }
         char state[16];
         readState(state, sizeof(state));
-        if (connected(state)) {
+        if (fileExists(contract::kStopped)) {
+            // stopped from this menu: the service starts CarPlay again (the iPhone is still in), it comes on the screen
+            writeSetting(contract::kStopped, nullptr);
+            alog("open: the stop taken away, the service starts CarPlay again");
+        } else if (connected(state)) {
             showCarPlay(static_cast<bmw::PluginApp*>(self), "menu");
         } else {
-            alog("menu: no iPhone connected (%s)", state);
+            alog("open: no iPhone connected (%s)", state);
         }
+        showMenu(g_runApp, state);
     } catch (abi::__forced_unwind&) {
         throw;
     } catch (...) {
-        alog("exception in onShowRow");
+        alog("exception in onOpenRow");
+    }
+    return true;
+}
+
+bool onStopRow(void*, const bmw::Parcel&) {
+    try {
+        if (!g_runApp) {
+            return true;
+        }
+        char state[16];
+        readState(state, sizeof(state));
+        const bool told = sendCommand("stop");
+        alog("stop: %s (%s)", told ? "the session told to end" : "no session", state);
+        showMenu(g_runApp, state);
+    } catch (abi::__forced_unwind&) {
+        throw;
+    } catch (...) {
+        alog("exception in onStopRow");
+    }
+    return true;
+}
+
+bool onCopyLogs(void*, const bmw::Parcel&) {
+    try {
+        if (!g_runApp) {
+            return true;
+        }
+        if (g_copyAskedAt && !g_copyResultAt) {
+            alog("copy of the logs: already asked");
+            return true;
+        }
+        writeSetting(contract::kCopyResult, nullptr);
+        writeSetting(contract::kCopyLogs, "copy\n");
+        g_copyAskedAt = monoSeconds();
+        g_copyResultAt = 0;
+        g_copyText = 0;
+        alog("copy of the logs: asked");
+        char state[16];
+        readState(state, sizeof(state));
+        showMenu(g_runApp, state);
+    } catch (abi::__forced_unwind&) {
+        throw;
+    } catch (...) {
+        alog("exception in onCopyLogs");
     }
     return true;
 }
@@ -252,21 +374,38 @@ bool onStartOnToggle(void*, const bmw::Parcel&) {
     return true;
 }
 
-bool onMiniToggle(void*, const bmw::Parcel&) {
+// A setting file present or not, flipped by a checkbox; the menu redrawn.
+void flipSetting(const char* path, const char* what) {
+    const bool present = fileExists(path);
+    writeSetting(path, present ? nullptr : "1\n");
+    alog("%s: %s", what, present ? "removed" : "written");
+    char state[16];
+    readState(state, sizeof(state));
+    showMenu(g_runApp, state);
+}
+
+bool onUsbCableToggle(void*, const bmw::Parcel&) {
     try {
-        if (!g_runApp) {
-            return true;
+        if (g_runApp) {
+            flipSetting(contract::kWireless, "wireless instead of the USB cable");  // read by a wireless CarPlay
         }
-        const bool mini = !miniIcon();
-        writeSetting(contract::kOem, mini ? "mini\n" : "bmw\n");  // the next CarPlay session
-        alog("car icon: %s", mini ? "MINI" : "BMW");
-        char state[16];
-        readState(state, sizeof(state));
-        showMenu(g_runApp, state);
     } catch (abi::__forced_unwind&) {
         throw;
     } catch (...) {
-        alog("exception in onMiniToggle");
+        alog("exception in onUsbCableToggle");
+    }
+    return true;
+}
+
+bool onKeepLogsToggle(void*, const bmw::Parcel&) {
+    try {
+        if (g_runApp) {
+            flipSetting(contract::kLogsOne, "only the last session's log");  // the supervisor, at each session's end
+        }
+    } catch (abi::__forced_unwind&) {
+        throw;
+    } catch (...) {
+        alog("exception in onKeepLogsToggle");
     }
     return true;
 }
@@ -321,7 +460,7 @@ void statusRun(void*) {
             }
             // CarPlay left the screen (its car icon, or the iPhone gone) while iDrive was on the blank page: the menu
             if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible) {
-                app->triggerEvent(kEvOpenMenu);
+                app->triggerEvent(wirelessMenu() ? kEvOpenMenuWireless : kEvOpenMenu);
             }
             snprintf(g_lastState, sizeof(g_lastState), "%s", state);
         }
@@ -347,13 +486,18 @@ bool appOnInit(bmw::PluginApp* self) {
     try {
         alog("onInit");
         addAction(self, kActEntry, &onEntry);
-        addAction(self, kActShow, &onShowRow);
+        addAction(self, kActOpen, &onOpenRow);
+        addAction(self, kActStop, &onStopRow);
         addAction(self, kActStartOn, &onStartOnToggle);
-        addAction(self, kActMini, &onMiniToggle);
+        addAction(self, kActUsbCable, &onUsbCableToggle);
+        addAction(self, kActKeepLogs, &onKeepLogsToggle);
+        addAction(self, kActCopyLogs, &onCopyLogs);
         addStateHandler(self, kMenuState, kHandlerFocus, &onMenuFocus);
+        addStateHandler(self, kMenuWirelessState, kHandlerFocus, &onMenuFocus);
         addStateHandler(self, kBlankState, kHandlerVisible, &onBlankVisible);
         g_initTime = monoSeconds();
         bool ok = self->onInit();
+        writeBrand();  // here, not in a posted task: iDrive's lookup is per thread
         g_runApp = self;
         makeRunnable(g_statusRunnable, &statusRun);
         postRunnable(self, g_statusRunnable, 2000);
@@ -436,7 +580,9 @@ void destroyApp(void* app) {
             g_blankVisible = g_menuVisible = false;
             g_lastState[0] = '\0';
             g_entryText = g_showText = g_stateText = 0;
-            g_startOnShown = g_miniShown = -1;
+            g_startOnShown = g_usbShown = g_keepShown = -1;
+            g_copyAskedAt = g_copyResultAt = 0;
+            g_copyText = 0;
         }
         deletePluginApp(app);
     } catch (abi::__forced_unwind&) {

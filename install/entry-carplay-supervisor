@@ -10,10 +10,16 @@
 #   - runs entry_carplay until the iPhone goes away; then takes the rule and any firewall rule of ours away;
 #   - an iPhone still there when CarPlay ended (an error) is given back to the unit (remove and add events, as when the
 #     cable is pulled out and put back): 3 failures in a row and it is left to the unit until it is unplugged;
-#   - logs in RAM (/tmp/entry-carplay), the last three sessions' logs kept in /var/local/data/EntryCarPlay/logs;
+#   - logs in RAM (/tmp/entry-carplay), the last three sessions' logs kept in /var/local/data/EntryCarPlay/logs (only
+#     the last one with the file logs-one: the menu's "Keep logs" unticked);
 #   - with the iDrive menu "Apple CarPlay" (a separate plugin): /tmp/entry-carplay/state (idle when no session runs,
-#     entry_carplay writes the rest), /tmp/entry-carplay/control (its "show"); the file off (the menu's "Start CarPlay
-#     when the iPhone is plugged in" unticked) leaves the iPhone to the unit; oem read at each session (the menu's icon).
+#     entry_carplay writes the rest), /tmp/entry-carplay/control (its "show" and "stop"); the file off (the menu's "Start
+#     automatically" unticked) leaves the iPhone to the unit; oem read at each session (the car icon);
+#   - /tmp/entry-carplay/stopped (written by entry_carplay at the menu's "Stop Apple CarPlay"): the iPhone to the unit,
+#     no session until it is unplugged (then the file is taken away) or the menu's "Open Apple CarPlay" takes it away;
+#   - /tmp/entry-carplay/copy-logs (the menu's "Copy logs to USB stick"): the logs copied to the first USB stick mounted
+#     writable under /media, in a folder EntryCarPlay-logs-<date>; the result in /tmp/entry-carplay/copy-result
+#     ("ok N", "nostick" or "error"), for the menu.
 # The test app stops this service while it runs (systemctl stop entry-carplay) and starts it again at its end.
 
 D=/opt/entry-carplay
@@ -22,6 +28,7 @@ R=/tmp/entry-carplay
 GUARD=/run/udev/rules.d/99-zz-entry-carplay-guard.rules
 GUARDLINE='SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", MODE="0600", OWNER="root", GROUP="root"'
 child=
+copier=
 
 mkdir -p $R
 
@@ -77,16 +84,70 @@ give_back() {
     done
 }
 
-keep_log() {   # the last three sessions on the flash, each 2 MB at most
+keep_log() {   # the last three sessions on the flash (only the last one with logs-one), each 2 MB at most
     set -- $(ls -l "$1" 2>/dev/null)
     [ -n "$5" ] && [ "$5" -le 2097152 ] || return 0
-    mv -f $V/logs/session-2.log $V/logs/session-3.log 2>/dev/null
-    mv -f $V/logs/session-1.log $V/logs/session-2.log 2>/dev/null
+    if [ -f $V/logs-one ]; then
+        rm -f $V/logs/session-2.log $V/logs/session-3.log
+    else
+        mv -f $V/logs/session-2.log $V/logs/session-3.log 2>/dev/null
+        mv -f $V/logs/session-1.log $V/logs/session-2.log 2>/dev/null
+    fi
     cp -f "$L" $V/logs/session-1.log 2>/dev/null
+}
+
+copy_result() {
+    echo "$*" >$R/copy-result.new && mv -f $R/copy-result.new $R/copy-result
+    log "copy of the logs: $*"
+}
+
+copy_logs() {   # to the first USB stick (/dev/sd*) mounted writable under /media
+    dst=
+    while read dev mnt fs opts rest; do
+        case "$mnt" in /media/*) ;; *) continue ;; esac
+        case "$dev" in /dev/sd*) ;; *) continue ;; esac
+        case "$opts" in rw|rw,*) ;; *) continue ;; esac
+        dst=$mnt
+        break
+    done </proc/mounts
+    if [ -z "$dst" ]; then
+        copy_result nostick
+        return
+    fi
+    read up rest </proc/uptime
+    t=$(date +%Y%m%d-%H%M%S 2>/dev/null)
+    [ -n "$t" ] || t=up${up%%.*}
+    dir=$dst/EntryCarPlay-logs-$t
+    if ! mkdir -p "$dir"; then
+        copy_result error "$dst"
+        return
+    fi
+    k=0
+    for f in $V/logs/session-*.log $R/session-*.log $R/supervisor.log $V/app.log $V/app.old.log; do
+        [ -f "$f" ] || continue
+        case "$f" in
+            $V/logs/*) name=kept-${f##*/} ;;
+            *) name=${f##*/} ;;
+        esac
+        cp -f "$f" "$dir/$name" && k=$((k + 1))
+    done
+    sync
+    copy_result ok $k "$dir"
+}
+
+copier() {   # the menu's requests, also while a session runs (the main loop waits for it)
+    while :; do
+        if [ -f $R/copy-logs ]; then
+            rm -f $R/copy-logs
+            copy_logs
+        fi
+        sleep 1
+    done
 }
 
 stop() {
     log "stopping"
+    [ -n "$copier" ] && kill $copier 2>/dev/null
     [ -n "$child" ] && kill $child 2>/dev/null
     i=0
     while [ -n "$child" ] && [ -d /proc/$child ] && [ $i -lt 15 ]; do
@@ -111,6 +172,9 @@ done
 mkdir -p $V/state $V/logs
 log "started"
 idle
+rm -f $R/stopped $R/copy-logs $R/copy-result
+copier &
+copier=$!
 leftovers
 guard_off
 firewall_undo
@@ -125,6 +189,14 @@ done
 while :; do
     if ! iphone >/dev/null; then
         fails=0
+        if [ -f $R/stopped ]; then
+            rm -f $R/stopped
+            log "iPhone out: the stop of the iDrive menu is over"
+        fi
+        sleep 1
+        continue
+    fi
+    if [ -f $R/stopped ]; then   # stopped from the iDrive menu: until the iPhone is unplugged or "Open" is chosen
         sleep 1
         continue
     fi
@@ -151,7 +223,10 @@ while :; do
     guard_off
     firewall_undo
     keep_log $L
-    if iphone >/dev/null; then
+    if [ -f $R/stopped ]; then
+        log "session $n stopped from the iDrive menu (exit $rc): the iPhone to the unit until it is unplugged or Open is chosen"
+        iphone >/dev/null && give_back
+    elif iphone >/dev/null; then
         fails=$((fails + 1))
         log "session $n ended with the iPhone still in (exit $rc, failure $fails of 3)"
         give_back

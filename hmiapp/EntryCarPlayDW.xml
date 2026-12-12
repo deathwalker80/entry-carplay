@@ -4,7 +4,10 @@
      A second plugin next to EntryAad in the Media menu (insertStateID 20, after focus 2270, as EntryAad): its own
      entryButtonFocusID 32754 and connector id 212 (EntryCarPlay.manifest), apart from the other EntryNav2 plugins on
      GitHub (EntryAad 210 / 32752, the Gauges apps 211 / 32751, Drivelog 215 / 32756; a second plugin with its own id
-     works in the car: AramayisAntonyan's CarGauges, 211). Still to be checked against HmiMain3D's own rules. -->
+     works in the car: AramayisAntonyan's CarGauges, 211). Loaded and working on Lino's bench (12 Dec 2026).
+     The menu as Jiraiya43's (open, stop, start automatically, USB cable instead of wireless, keep logs, copy logs to a
+     USB stick): state 10 without the wireless row (the EntryEvo without Wi-Fi, wired CarPlay), state 14 with it, picked
+     by the code (focusEvent 51 or 53). -->
 <pluginApps>
   <pluginApp applicationType="Custom" applicationWeight="201" entryButtonFocusID="32754" insertAfterFocusID="2270" insertStateID="20" text="Apple CarPlay">
     <comment/>
@@ -14,8 +17,11 @@
     <actions>
       <raAction id="2"/>
       <raAction id="21"/>
+      <raAction id="22"/>
       <raAction id="24"/>
-      <raAction id="26"/>
+      <raAction id="25"/>
+      <raAction id="27"/>
+      <raAction id="28"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1">
@@ -28,12 +34,22 @@
       <textIdModel id="31" textId="10">
         <synonyms/>
       </textIdModel>
+      <textIdModel id="32" textId="12">
+        <synonyms/>
+      </textIdModel>
       <raBoolModel id="34"/>
       <textIdModel id="35" textId="15">
         <synonyms/>
       </textIdModel>
-      <raBoolModel id="38"/>
-      <textIdModel id="39" textId="17">
+      <raBoolModel id="36"/>
+      <textIdModel id="39" textId="16">
+        <synonyms/>
+      </textIdModel>
+      <raBoolModel id="42"/>
+      <textIdModel id="43" textId="18">
+        <synonyms/>
+      </textIdModel>
+      <textIdModel id="44" textId="19">
         <synonyms/>
       </textIdModel>
       <textIdModel id="41" textId="20">
@@ -46,16 +62,32 @@
     <events>
       <focusEvent id="51" target="10"/>
       <focusEvent id="52" target="13"/>
+      <focusEvent id="53" target="14"/>
     </events>
     <hmiStates>
       <hmiState id="10" text="Apple CarPlay" textModel="3">
         <components>
-          <button action="21" id="61" model="31" imageModel="4" text="Show CarPlay"/>
+          <button action="21" id="61" model="31" imageModel="4" text="Open Apple CarPlay"/>
+          <button action="22" id="62" model="32" text="Stop Apple CarPlay"/>
           <separator id="66"/>
-          <checkbox action="24" id="64" model="34" text="Start CarPlay with the iPhone" textModel="35"/>
-          <checkbox action="26" id="68" model="38" text="MINI icon in CarPlay" textModel="39"/>
+          <checkbox action="24" id="64" model="34" text="Start automatically" textModel="35"/>
+          <checkbox action="27" id="69" model="42" text="Keep logs" textModel="43"/>
+          <button action="28" id="63" model="44" text="Copy logs to USB stick"/>
           <separator id="67"/>
           <label id="90" model="41"/>
+        </components>
+      </hmiState>
+      <hmiState id="14" text="Apple CarPlay" textModel="3">
+        <components>
+          <button action="21" id="161" model="31" imageModel="4" text="Open Apple CarPlay"/>
+          <button action="22" id="162" model="32" text="Stop Apple CarPlay"/>
+          <separator id="166"/>
+          <checkbox action="24" id="164" model="34" text="Start automatically" textModel="35"/>
+          <checkbox action="25" id="168" model="36" text="USB cable instead of wireless" textModel="39"/>
+          <checkbox action="27" id="169" model="42" text="Keep logs" textModel="43"/>
+          <button action="28" id="163" model="44" text="Copy logs to USB stick"/>
+          <separator id="167"/>
+          <label id="190" model="41"/>
         </components>
       </hmiState>
       <hmiState id="13" parentId="10" text=" " textModel="37">
