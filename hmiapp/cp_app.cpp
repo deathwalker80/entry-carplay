@@ -1,6 +1,6 @@
 // Copyright (c) 2026 DeathWalkeR
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// libEntryCarPlay.so: the "Apple CarPlay" row of iDrive's Media menu on the EntryNav2 (EntryEvo), for the wired
+// libEntryCarPlayDW.so: the "Apple CarPlay" row of iDrive's Media menu on the EntryNav2 (EntryEvo), for the wired
 // CarPlay of deathwalker80/entry-carplay. Built on Jiraiya43's iDrive app framework of EntryNav2 Android Auto
 // (hmiapp/bmw_framework.*, the creation of the app, its crash guard; PolyForm Noncommercial 1.0.0), with his way of
 // keeping iDrive on an inert blank page while the phone's picture is on top.
@@ -463,5 +463,5 @@ struct EntryCpPluginAppInfo {
     void (*destroy)(void*);
 };
 __attribute__((visibility("default"))) EntryCpPluginAppInfo pluginAppInfo = {
-    1, 0, "Apple CarPlay", "EntryCarPlay", 1, &entrycp::app::createApp, &entrycp::app::destroyApp};
+    1, 0, "Apple CarPlay", "EntryCarPlayDW", 1, &entrycp::app::createApp, &entrycp::app::destroyApp};
 }

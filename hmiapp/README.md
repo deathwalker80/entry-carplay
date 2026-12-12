@@ -1,14 +1,15 @@
 # The "Apple CarPlay" row of iDrive's Media menu (EntryNav2)
 
-`libEntryCarPlay.so` is an iDrive plugin, loaded by HmiMain3D from `/opt/hmi/data/ro/Plugins/EntryCarPlay`. It adds
+`libEntryCarPlayDW.so` is an iDrive plugin, loaded by HmiMain3D from `/opt/hmi/data/ro/Plugins/EntryCarPlayDW`. It adds
 "Apple CarPlay" to the Media menu, with the CarPlay icon: when an iPhone is connected it puts CarPlay back on the
 screen, otherwise its menu says to plug the iPhone in; the menu also turns the start with the iPhone on or off and
 chooses the BMW or MINI car icon. While CarPlay is on the screen it keeps iDrive on a blank page underneath. It talks to
 the CarPlay service only through files (`cp_contract.hpp`) and never waits for it.
 
-**Not installed yet.** Its ids, apart from Jiraiya43's and the other EntryNav2 plugins on GitHub: connector 212
-(`EntryCarPlay.manifest`), entry button 32754, in the Media menu after focus 2270 as Android Auto's row. Still to be
-checked against HmiMain3D before the first install.
+**Not installed yet.** Its name, folder and ids are apart from Jiraiya43's and the other EntryNav2 plugins on GitHub
+(oguzkarcan's EntryNav2-CarPlay uses `Plugins/EntryCarPlay`, so this one is `EntryCarPlayDW`): connector 212
+(`EntryCarPlayDW.manifest`), entry button 32754, images 59001-59003, in the Media menu after focus 2270 as Android
+Auto's row. Still to be checked against HmiMain3D before the first install.
 
 ## License
 

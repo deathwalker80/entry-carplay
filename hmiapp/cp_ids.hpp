@@ -1,6 +1,6 @@
 // Copyright (c) 2026 DeathWalkeR
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// The ids of hmiapp/EntryCarPlay.xml the code uses. The structure follows Jiraiya43's EntryAad.xml (EntryNav2 Android
+// The ids of hmiapp/EntryCarPlayDW.xml the code uses. The structure follows Jiraiya43's EntryAad.xml (EntryNav2 Android
 // Auto, PolyForm Noncommercial 1.0.0), whose components work on the car: same kinds of states, events and components.
 #ifndef ENTRY_CP_HMIAPP_CP_IDS_HPP
 #define ENTRY_CP_HMIAPP_CP_IDS_HPP

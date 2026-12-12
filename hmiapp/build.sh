@@ -17,8 +17,8 @@ O="$OUT/cp_app.o $OUT/bmw_framework.o $OUT/app_log.o"
 arm-linux-gnueabihf-g++ $F -fPIC -shared -Wl,-z,defs $O -o "$OUT/check.so" -L"$SDK/opt/hmi/lib" \
     -l:libAppFramework.A.so -l:libCoreFramework.A.so -lpthread -ldl -lrt
 rm -f "$OUT/check.so"
-arm-linux-gnueabihf-g++ $F -fPIC -shared -Wl,-soname,libEntryCarPlay.so $O -o "$OUT/libEntryCarPlay.so" \
+arm-linux-gnueabihf-g++ $F -fPIC -shared -Wl,-soname,libEntryCarPlayDW.so $O -o "$OUT/libEntryCarPlayDW.so" \
     -Wl,-z,relro,-z,now -Wl,--allow-shlib-undefined -L"$SDK/opt/hmi/lib" \
     -l:libAppFramework.A.so -l:libCoreFramework.A.so -lpthread -lrt -ldl
-arm-linux-gnueabihf-strip --strip-unneeded "$OUT/libEntryCarPlay.so"
-echo "$OUT/libEntryCarPlay.so"
+arm-linux-gnueabihf-strip --strip-unneeded "$OUT/libEntryCarPlayDW.so"
+echo "$OUT/libEntryCarPlayDW.so"

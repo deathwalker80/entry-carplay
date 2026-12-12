@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jiraiya43
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Derived from Jiraiya43's EntryNav2 Android Auto (hmiapp/bmw_framework.cpp, PolyForm Noncommercial 1.0.0): the namespace renamed
-// for the CarPlay plugin (DeathWalkeR, 2026), the default app name "EntryCarPlay"; otherwise unchanged.
+// for the CarPlay plugin (DeathWalkeR, 2026), the default app name "EntryCarPlayDW"; otherwise unchanged.
 // The app's own bmw::Runnable and bmw::PluginApp vtable, and small wrappers around BMW's handlers (bmw_framework.hpp).
 #include "bmw_framework.hpp"
 
@@ -102,7 +102,7 @@ bmw::PluginApp* newPluginApp(bmw::IDispatcher& dispatcher, const char* name, con
     memset(mem, 0, bmw::kPluginAppStorage);
     bmw::PluginApp* app = nullptr;
     try {
-        app = new (mem) bmw::PluginApp(dispatcher, bmw::BasicString<char>(name ? name : "EntryCarPlay"), 1, 0,
+        app = new (mem) bmw::PluginApp(dispatcher, bmw::BasicString<char>(name ? name : "EntryCarPlayDW"), 1, 0,
                                        bmw::RHMI_INTERFACE_VERSION_1, params, config);
     } catch (abi::__forced_unwind&) {
         throw;  // a thread being cancelled

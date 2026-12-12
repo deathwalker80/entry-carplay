@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <plugin>
-	<name>EntryCarPlay</name>
+	<name>EntryCarPlayDW</name>
 	<type>App</type>
-	<file>{pluginDir}/EntryCarPlay</file>
+	<file>{pluginDir}/EntryCarPlayDW</file>
 	<config>
 		<autoStart>yes</autoStart>
 		<dependencies>
@@ -13,9 +13,9 @@
 			</pluginAppConnector>
 		</dependencies>
 		<parameters>
-			<DescFile>{pluginDir}/EntryCarPlay.xml</DescFile>
-			<TextDBFile>{pluginDir}/EntryCarPlay_ALL_Texts.zip</TextDBFile>
-			<ImageDBFile>{pluginDir}/EntryCarPlay_ALL_Images.zip</ImageDBFile>
+			<DescFile>{pluginDir}/EntryCarPlayDW.xml</DescFile>
+			<TextDBFile>{pluginDir}/EntryCarPlayDW_ALL_Texts.zip</TextDBFile>
+			<ImageDBFile>{pluginDir}/EntryCarPlayDW_ALL_Images.zip</ImageDBFile>
 		</parameters>
 	</config>
 </plugin>
