@@ -13,7 +13,10 @@
  * sequence, acknowledgement, session, header checksum, payload, payload checksum. Session 10 carries the control
  * messages: 40 40, length, id, parameters (length, id, data; groups nest).
  */
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -567,6 +570,27 @@ static void now_playing(const unsigned char* p, unsigned n)
     np_write();
 }
 
+/* The route guidance, raw, to the HUD forwarder (entryevo-guidance-forwarder, 127.0.0.1:42043):
+ * [u16 message id][parameters]. Nobody listening = the datagram is dropped. */
+static void hud_forward(unsigned id, const unsigned char* p, unsigned n)
+{
+    static int fd = -1;
+    unsigned char b[4096];
+    struct sockaddr_in a;
+    if (n + 2 > sizeof(b))
+        return;
+    if (fd < 0 && (fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0)) < 0)
+        return;
+    b[0] = (unsigned char)(id >> 8);
+    b[1] = (unsigned char)id;
+    memcpy(b + 2, p, n);
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(42043);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    (void)sendto(fd, b, n + 2, 0, (const struct sockaddr*)&a, sizeof(a));
+}
+
 static void on_message(unsigned id, const unsigned char* p, unsigned n)
 {
     unsigned char out[1400], sig[128];
@@ -574,6 +598,8 @@ static void on_message(unsigned id, const unsigned char* p, unsigned n)
     const unsigned char* v;
     if (id != 0x5001 && id != 0xae01 && id != 0x5201 && id != 0x5202 && id != 0x5204)
         say("iap2: <- %04x (%u bytes)", id, n + 6);
+    if (id == 0x5201 || id == 0x5202 || id == 0x5204)
+        hud_forward(id, p, n);
     switch (id) {
     case 0x1d00:
         send_identification();
