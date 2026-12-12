@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -450,6 +451,75 @@ bool onMenuFocus(void*, const bmw::Parcel& p) {
     return true;
 }
 
+// driving.gear + driving.speedActual: in reverse CarPlay steps aside for iDrive's camera / PDC (the sound goes on); out
+// of reverse it comes back once the car goes faster than kBackKmh, as iDrive's own camera closes. kReverseGear is what
+// AA-EntryNav saw on an F20; the log lines show this car's values.
+const int kReverseGear = 2;
+const int kBackKmh = 12;
+int g_gear = -1000;
+bool g_reverse = false;  // CarPlay told "reverse" and not yet "drive"
+bool onGearChanged(void*, const bmw::BasicString<unsigned short>& value) {
+    try {
+        char text[64];
+        narrow(value, text, sizeof(text));
+        int gear = -1;
+        for (size_t i = 0; text[i]; ++i) {
+            if (text[i] >= '0' && text[i] <= '9') {
+                gear = atoi(text + i);
+                break;
+            }
+        }
+        if (gear == g_gear) {
+            return true;
+        }
+        alog("CDS driving.gear = '%s' -> gear %d", text, gear);
+        g_gear = gear;
+        if (gear == kReverseGear && !g_reverse) {
+            g_reverse = true;
+            sendCommand("reverse");
+        }
+    } catch (abi::__forced_unwind&) {
+        throw;
+    } catch (...) {
+        alog("exception in onGearChanged");
+    }
+    return true;
+}
+
+bool onSpeedChanged(void*, const bmw::BasicString<unsigned short>& value) {
+    try {
+        char text[160];
+        narrow(value, text, sizeof(text));
+        static bool layoutLogged = false;
+        if (!layoutLogged) {  // the first value: its layout, to check the parse below on this car
+            layoutLogged = true;
+            alog("CDS driving.speedActual first value '%s'", text);
+        }
+        if (!g_reverse || g_gear == kReverseGear) {
+            return true;
+        }
+        const char* p = strstr(text, "\"speedActual\"");  // {"speedActual":N} (AA-EntryNav's cds_parse.hpp)
+        if (!p) {
+            return true;
+        }
+        p += 13;
+        while (*p == ' ' || *p == ':') {
+            ++p;
+        }
+        const int kmh = atoi(p);
+        if (kmh > kBackKmh) {
+            alog("CDS driving.speedActual = '%s': %d km/h out of reverse -> CarPlay back", text, kmh);
+            g_reverse = false;
+            sendCommand("drive");
+        }
+    } catch (abi::__forced_unwind&) {
+        throw;
+    } catch (...) {
+        alog("exception in onSpeedChanged");
+    }
+    return true;
+}
+
 bool onBlankVisible(void*, const bmw::Parcel& p) {
     try {
         g_blankVisible = parcelBool(p);
@@ -488,7 +558,8 @@ void statusRun(void*) {
                 holdUnderCarPlay(app, "CarPlay on the screen");
             }
             // CarPlay left the screen (its car icon, or the iPhone gone) while iDrive was on the blank page: the menu
-            if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible) {
+            // (not in reverse: the camera has the screen, and CarPlay comes back by itself)
+            if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible && !g_reverse) {
                 openMenu(app);
             }
             snprintf(g_lastState, sizeof(g_lastState), "%s", state);
@@ -544,6 +615,8 @@ bool appOnInit(bmw::PluginApp* self) {
         addStateHandler(self, kMenuState, kHandlerFocus, &onMenuFocus);
         addStateHandler(self, kMenuWirelessState, kHandlerFocus, &onMenuFocus);
         addStateHandler(self, kBlankState, kHandlerVisible, &onBlankVisible);
+        addCdsHandler(self, "driving.gear", &onGearChanged);
+        addCdsHandler(self, "driving.speedActual", &onSpeedChanged);
         g_initTime = monoSeconds();
         bool ok = self->onInit();
         writeBrand();  // here, not in a posted task: iDrive's lookup is per thread
@@ -634,6 +707,8 @@ void destroyApp(void* app) {
             g_startOnShown = g_usbShown = g_keepShown = -1;
             g_copyAskedAt = g_copyResultAt = 0;
             g_copyText = 0;
+            g_gear = -1000;
+            g_reverse = false;
         }
         deletePluginApp(app);
     } catch (abi::__forced_unwind&) {
