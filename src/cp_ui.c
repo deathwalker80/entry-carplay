@@ -6,7 +6,9 @@
  * --ui DIR: what the iDrive plugin "Apple CarPlay" (Media menu, a separate program) and this program share, files only:
  *   DIR/state    one word, written whole (rename): starting, shown (CarPlay's picture on the screen), hidden (the head
  *                unit's own screen on top: the car icon); the supervisor writes idle when no session runs
- *   DIR/control  a FIFO the plugin writes "show" into (opened by it without waiting): CarPlay back on the screen
+ *   DIR/control  a FIFO the plugin writes into (opened by it without waiting): "show" CarPlay back on the screen;
+ *                "reverse" (driving.gear R) CarPlay's picture, touches and controller off for iDrive's camera / PDC, the
+ *                iPhone not told (its sound and stream go on); "drive" (out of R) CarPlay back, if reverse hid it
  * Nothing here waits for the plugin; the plugin never waits for this program.
  */
 #include "cp.h"
@@ -27,6 +29,7 @@ static volatile int g_run;
 static pthread_t g_thread;
 static int g_thread_on;
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
+static int g_reverse_hid;   /* reverse took CarPlay off the screen: "drive" brings it back */
 
 void ui_state(const char* word)
 {
@@ -81,6 +84,16 @@ static void* control_thread(void* arg)
             if (!strcmp(line, "show")) {
                 say("ui: the iDrive menu asks for CarPlay");
                 airplay_screen_back();
+            } else if (!strcmp(line, "reverse")) {
+                g_reverse_hid = !screen_hidden();
+                say("ui: reverse gear: %s", g_reverse_hid ? "CarPlay hidden for the camera" : "CarPlay already hidden");
+                if (g_reverse_hid)
+                    screen_hide();
+            } else if (!strcmp(line, "drive")) {
+                say("ui: out of reverse: %s", g_reverse_hid ? "CarPlay shown again" : "CarPlay stays as it is");
+                if (g_reverse_hid)
+                    screen_show();
+                g_reverse_hid = 0;
             } else if (line[0])
                 say("ui: unknown command ignored");
             have -= (size_t)(nl + 1 - line);
