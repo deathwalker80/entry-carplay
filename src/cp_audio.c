@@ -597,13 +597,18 @@ static void alsa_pump(void)
         /* the music's first sound asks 0x315, kept until the session ends (as CARPLAY: paused music keeps it); taken
          * by another source the driver picked: the iPhone told once, and asked again when the music sounds anew after
          * 2 s of silence (the driver pressed play in CarPlay) */
-        static int wanted, told;
+        static int wanted, told, said_refused;
         const int sounds = g_q[Q_MEDIA].last_loud && now - g_q[Q_MEDIA].last_loud < 300;
         if (!wanted && sounds) {
             wanted = 1;
             told = 0;
+            said_refused = 0;
             source_want(0, 1);
             say("audio: the music sounds: the car's route asked (0x315)");
+        }
+        if (wanted && !said_refused && source_refused(0)) {
+            said_refused = 1;
+            say("audio: the car did not give 0x315: CarPlay's music is not on the speakers this time");
         }
         if (wanted && source_taken(0)) {
             if (!told) {
@@ -683,10 +688,13 @@ static void* route_thread(void* arg)
             g_own[ro->queue] = 1;
             source_want(ro->route, 1);
         }
-        if (wanted && !gave_up && !source_held(ro->route) && now - asked_at > PROMPT_WAIT_MS) {
+        if (wanted && !gave_up && !source_held(ro->route) && (source_refused(ro->route) || now - asked_at > PROMPT_WAIT_MS)) {
             gave_up = 1;
             g_own[ro->queue] = 0;   /* into the music's output, as before */
-            say("audio: %s: the car's route not granted in %d ms: into the music's output", what[ro->route], PROMPT_WAIT_MS);
+            if (source_refused(ro->route))
+                say("audio: %s: the car refused its route (or it is not in this car): into the music's output", what[ro->route]);
+            else
+                say("audio: %s: the car's route not granted in %d ms: into the music's output", what[ro->route], PROMPT_WAIT_MS);
         }
         if (wanted && !active) {
             if (o.pcm)

@@ -19,8 +19,9 @@ static int fails;
 static void check(int ok, const char* what) { printf("%s: %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; }
 void cp_reached(int step) { (void)step; }
 
-/* the car, faked: every route granted 300 ms after it is wanted, the prompts' never when deny_prompts */
-static int deny_prompts, starts, stops;
+/* the car, faked: every route granted 300 ms after it is wanted, the prompts' never when deny_prompts (refused at once
+ * as well when refuse_prompts: the connection not in the car) */
+static int deny_prompts, refuse_prompts, starts, stops;
 static volatile long long want_at[3];
 static int wants[3];
 int car_audio_start(void) { ++starts; return 0; }
@@ -35,6 +36,7 @@ void source_want(int w, int on)
 static volatile int taken0, told;
 int source_held(int w) { return want_at[w] && ms_now() - want_at[w] > 300 && !(w == 1 && deny_prompts) && !(w == 0 && taken0); }
 int source_taken(int w) { return w == 0 && taken0 && want_at[0]; }
+int source_refused(int w) { return w == 1 && refuse_prompts && want_at[1]; }
 void airplay_audio_taken(void) { ++told; }
 
 struct fake_out { char name[32]; unsigned long long frames, crossings, loud; int peak; unsigned rate, ch, opens; };
@@ -156,6 +158,25 @@ int main(void)
         usleep(200000);
         check(out("carplay_alt")->frames == before && wants[1] == 2, "prompt not routed by the car: nothing on carplay_alt");
     }
+    /* a prompt whose route the car refuses at once (0x31A not in a car without CarPlay): into the music's output at once,
+     * not after 4 s */
+    refuse_prompts = 1;
+    audio_stream_close(101);
+    usleep(2000000);
+    {
+        unsigned long long before = out("carplay_alt")->frames;
+        struct fake_out* m = out("entertainment");
+        unsigned long long loud0;
+        check(audio_stream_open(101, "default", 1ull << 6, 7, KEY, &dp, &cp) == 0, "prompt stream again");
+        m->peak = 0;
+        loud0 = m->loud;
+        send_tone(dp, 24000, 1, 660, 0.5, 1.0);
+        usleep(100000);
+        check(out("carplay_alt")->frames == before && m->peak > 16000 && m->peak < 17000 && m->loud - loud0 > 30000,
+              "route refused: the prompt in the music's output within its first second (held 4 s it would be silent), "
+              "nothing on carplay_alt");
+    }
+    refuse_prompts = 0;
     /* the driver picks the radio while the music plays: the iPhone told once, nothing more written; the music silent 2 s
      * then playing again (play pressed in CarPlay): 0x315 asked again */
     deny_prompts = 0;

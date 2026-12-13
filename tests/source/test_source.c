@@ -160,6 +160,7 @@ int main(void)
     source_tick(4300);
     source_tick(4400);
     check(nsent == b && !source_held(0) && !source_busy(), "refused: not asked again");
+    check(source_refused(0), "refused: the sound told at once");
     source_want(0, 0);
 
     /* the stream manager does not answer: the asker gets an error after 3 s */
@@ -195,14 +196,33 @@ int main(void)
     in(0x0101, 0x03, 0x00, 0x054, 0xd, h, 2, 10300);
     in(0x0101, 0x03, 0x00, 0xc03, 0xc, t001, 8, 10350);
     check(!source_busy(), "0x31A given back");
-    /* Siri: 0x319 */
+    /* Siri: 0x319, not answered: removed all the same after 15 s, the late grant ignored */
     source_want(2, 1);
     source_tick(11000);
     b = nsent - 1;
     check(sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x19, "Siri: 0x319 asked");
+    handle_of(b, h);
+    source_tick(11000 + 15000);
+    check(nsent == b + 1 && !source_refused(2), "no answer yet in 15 s: waiting");
+    source_tick(11000 + 15001);
+    b = nsent - 1;
+    check(sent[b].m.fkt == 0x054 && sent[b].d[3] == 0x19 && source_refused(2) && !source_held(2) && source_busy(),
+          "no answer in 15 s: RemoveHighSyncConnection 0x319 all the same, the sound told");
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, 26100);   /* the build granted late */
+    check(!source_held(2), "the late grant of the build ignored");
+    {
+        uint8_t hr[2];
+        handle_of(b, hr);
+        in(0x0101, 0x03, 0x00, 0x054, 0xd, hr, 2, 26200);
+        check(table_read(nsent - 1), "removal done: the table checked");
+        in(0x0101, 0x03, 0x00, 0xc03, 0xc, t001, 8, 26250);
+        check(!source_busy(), "0x319 given back");
+    }
+    source_tick(26300);
+    check(sent[nsent - 1].m.op == 0xc || sent[nsent - 1].m.fkt != 0x053, "not asked again while still wanted");
     /* vmostd does not take a request: sent again at the next tick */
     source_want(2, 0);
-    source_tick(11000 + 16000);   /* no answer in 15 s: given up */
+    source_tick(11000 + 16000);
     refuse_send = 1;
     source_want(1, 1);
     source_tick(30000);
@@ -210,6 +230,40 @@ int main(void)
     b = nsent;
     source_tick(30100);
     check(nsent == b + 1 && sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x1a, "a build vmostd did not take is sent again");
+
+    /* oguzkarcan's car (EntryNav2 without CarPlay): 0x31A refused with ErrorCode 07, ErrorInfo 01 03 1a: the connection
+     * is not in this car; never asked again, the sound told at once each time */
+    handle_of(b, h);
+    {
+        uint8_t e[6] = {h[0], h[1], 0x07, 0x01, 0x03, 0x1a};
+        in(0x0101, 0x03, 0x00, 0x053, 0x9, e, 6, 30150);
+    }
+    check(source_refused(1) && !source_held(1) && !source_busy(), "0x31A not in this car: refused");
+    source_want(1, 0);
+    source_tick(30200);
+    source_want(1, 1);   /* the next prompt */
+    b = nsent;
+    source_tick(30300);
+    source_tick(30400);
+    check(nsent == b && source_refused(1), "the next prompt: 0x31A not asked again, the sound told at once");
+    source_want(1, 0);
+    /* an Error (0xF) answer is final as an ErrorAck; another ErrorCode 07 parameter does not mean the connection */
+    source_want(2, 1);
+    source_tick(31000);
+    b = nsent - 1;
+    check(sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x19, "Siri asked again (wanted anew)");
+    handle_of(b, h);
+    {
+        uint8_t e[6] = {h[0], h[1], 0x07, 0x02, 0x00, 0x05};
+        in(0x0101, 0x03, 0x00, 0x053, 0xf, e, 6, 31050);
+    }
+    check(source_refused(2) && !source_busy(), "Error 0xF: refused at once, not after 15 s");
+    source_want(2, 0);
+    source_tick(31100);
+    source_want(2, 1);
+    source_tick(31200);
+    check(sent[nsent - 1].m.fkt == 0x053 && sent[nsent - 1].d[3] == 0x19 && !source_refused(2),
+          "a parameter other than the connection: asked again at the next Siri");
     if (!fails)
         printf("SOURCE TEST OK\n");
     return fails ? 1 : 0;

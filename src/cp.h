@@ -269,6 +269,7 @@ void source_tick(long long now);
 void source_want(int which, int on);   /* 0 the music (0x315), 1 the prompts (0x31A) */
 int source_held(int which);
 int source_taken(int which);           /* given up for another source the driver picked, until wanted anew */
+int source_refused(int which);         /* refused, unanswered or not in this car, since last wanted anew */
 int source_busy(void);                 /* a build or removal awaited, or a route held */
 void source_read_table(void);
 

@@ -21,12 +21,20 @@
  *   - SourceActivity: the Result repeats [SrcNr][Activity].
  * Here the same, every request and answer logged one line each (400 lines a run: the bench is to show which source
  * numbers and channels the car uses).
+ * Compared on 2026-12-13 with oguzkarcan's EntryNav2-CarPlay (GPL-3.0-or-later, src/platform/audio_route.cpp and his
+ * car visits, docs/CAR_VISIT.md sections 21-22): the same requests (0x03.00, 0x053 / 0x054, StartResultAck, [handle]
+ * [connection]); final answers ResultAck 0xD, ErrorAck 0x9 or Error 0xF, the last two [handle][ErrorCode][ErrorInfo].
+ * On his EntryNav2 without Wi-Fi (BMW's CarPlay not active) 0x31A was refused with ErrorCode 0x07 (parameter not
+ * available, ErrorInfo 01 03 1a: the connection is not in that car's audio manager) and 0x315 got no answer in 12 s;
+ * he did not register 0x24.0x70, which nobody owns there (the factory CARPLAY does not run): we do.
  * The routes: each wanted by an output of the sound (cp_audio.c), one request at a time. Before 0x315 is asked the
  * ConnectionMaster's table is read; once granted, read again: the one connection that left it is the source 0x315 took
  * the place of (the radio, the USB player), built again when CarPlay gives the music back (else 0x315 is removed), as
  * the driver picking it in iDrive does. A route leaving the table while held is another source the driver picked: it
  * is not asked again until its output starts anew. A route refused or not answered is not asked again either until
- * then. 0x31A and 0x319 are removed after their prompt.
+ * then; refused with ErrorCode 0x07 for its connection, it is not in this car: not asked again in this run. A build
+ * not answered is removed all the same (granted late, it would keep the speakers). 0x31A and 0x319 are removed after
+ * their prompt. source_refused() tells the sound at once that a route will not come (its output goes elsewhere).
  * Nothing here runs until the program is registered as the owner of 0x24.0x70 (cp_knob_evo.c, the head unit's library).
  * The vMOST messages come and go through cp_knob_evo.c's connection: source_message() from its reader, source_tick()
  * on its loop (its thread only), the send function back to it; source_want() and source_held() from the sound's threads. */
@@ -78,6 +86,7 @@ struct route {
     int phase;
     int taken;                 /* left the table for another source (the driver's choice) */
     int stopped;               /* refused, unanswered or taken by another source: not asked until wanted anew */
+    int absent;                /* refused as a connection this car does not have (ErrorCode 0x07): never asked again */
     uint16_t handle, target;   /* the request in flight: its handle (0: not taken by vmostd yet), what it is about */
     uint16_t fkt;
     long long since;
@@ -102,6 +111,7 @@ static struct {
     volatile unsigned want_gen[ROUTES];  /* each start of an output */
     volatile int held[ROUTES];           /* read by them */
     volatile int taken[ROUTES];
+    volatile int refused[ROUTES];        /* refused, unanswered or absent since it was last wanted anew */
     uint16_t next_handle;
     uint16_t table[MAX_TABLE], before[MAX_TABLE];
     int ntable, nbefore;
@@ -124,6 +134,27 @@ static void slog(const char* fmt, ...)
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     say("source: %s", line);
+}
+
+/* MOST error codes of an Error / ErrorAck (oguzkarcan's mostErrorCodeName, the MOST specification) */
+static const char* err_name(uint8_t c)
+{
+    switch (c) {
+    case 0x01: return "FBlockID not available";
+    case 0x02: return "InstID not available";
+    case 0x03: return "FktID not available";
+    case 0x04: return "OPType not available";
+    case 0x05: return "invalid length";
+    case 0x06: return "parameter wrong / out of range";
+    case 0x07: return "parameter not available";
+    case 0x0b: return "device malfunction";
+    case 0x0c: return "segmentation error";
+    case 0x40: return "busy";
+    case 0x41: return "not available";
+    case 0x42: return "processing error";
+    case 0x43: return "method aborted";
+    default: return "unknown";
+    }
 }
 
 static void hex(char* out, size_t cap, const uint8_t* d, unsigned n)
@@ -377,7 +408,7 @@ static void cm_message(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n, 
         slog("0x%03x: the car works on it (ProcessingAck after %lld ms)", r->target, now - r->since);
         return;
     }
-    if (op != OP_RESULTACK && op != OP_ERRORACK)
+    if (op != OP_RESULTACK && op != OP_ERRORACK && op != OP_ERROR)
         return;
     hex(h, sizeof(h), d + 2, n - 2 > 16 ? 16 : n - 2);
     r->handle = 0;
@@ -385,20 +416,27 @@ static void cm_message(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n, 
         if (op == OP_RESULTACK) {
             r->phase = R_HELD;
             S.held[k] = 1;
+            S.refused[k] = 0;
             slog("0x%03x granted after %lld ms: CarPlay's %s on the car's speakers", CONN[k], now - r->since, WHAT[k]);
             if (k == 0) {
                 r->learn = 1;
                 source_read_table();
             }
         } else {
+            const uint8_t code = n >= 3 ? d[2] : 0;
             r->phase = R_IDLE;
             r->stopped = 1;
-            slog("0x%03x refused by the car: ErrorAck%s", CONN[k], h);
+            S.refused[k] = 1;
+            /* ErrorInfo [01 = parameter 1][the connection]: the connection itself is unknown to this car */
+            r->absent = code == 0x07 && n >= 6 && d[3] == 0x01 && ((d[4] << 8) | d[5]) == CONN[k];
+            slog("0x%03x refused by the car after %lld ms: %s%s (ErrorCode 0x%02x %s)%s", CONN[k], now - r->since,
+                 op == OP_ERROR ? "Error" : "ErrorAck", h, code, err_name(code),
+                 r->absent ? ": not in this car's audio manager, not asked again" : "");
         }
         return;
     }
     slog("%s 0x%03x: %s%s", r->fkt == F_BUILD ? "rebuild of" : "removal of", r->target,
-         op == OP_RESULTACK ? "done" : "refused, ErrorAck", op == OP_RESULTACK ? "" : h);
+         op == OP_RESULTACK ? "done" : op == OP_ERROR ? "refused, Error" : "refused, ErrorAck", op == OP_RESULTACK ? "" : h);
     r->phase = R_CHECK;   /* the table says whether it left */
     r->since = now;
     source_read_table();
@@ -457,6 +495,11 @@ int source_taken(int which)
     return which >= 0 && which < ROUTES && S.taken[which];
 }
 
+int source_refused(int which)
+{
+    return which >= 0 && which < ROUTES && S.refused[which];
+}
+
 /* ---- the reader's loop ---- */
 
 void source_read_table(void)
@@ -501,10 +544,11 @@ void source_tick(long long now)
             r->stopped = 0;
             r->taken = 0;
             S.taken[i] = 0;
+            S.refused[i] = r->absent;
         }
         switch (r->phase) {
         case R_IDLE:
-            if (!want || r->stopped)
+            if (!want || r->stopped || r->absent)
                 break;
             if (i == 0) {   /* the table first: what 0x315 will take the place of */
                 r->phase = R_TABLE;
@@ -536,8 +580,12 @@ void source_tick(long long now)
                 slog("0x%03x: no answer of the car in %d ms", r->target, ANSWER_MS);
                 r->handle = 0;
                 if (r->phase == R_ASKING) {
-                    r->phase = R_IDLE;
+                    /* granted late it would keep the speakers: removed all the same, not asked again until wanted anew */
                     r->stopped = 1;
+                    S.refused[i] = 1;
+                    r->phase = R_GIVING;
+                    slog("0x%03x removed all the same (in case the car builds it late)", CONN[i]);
+                    send_request(r, F_REMOVE, CONN[i], now);
                 } else {
                     r->phase = R_CHECK;
                     r->since = now;
