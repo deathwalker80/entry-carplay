@@ -270,6 +270,7 @@ void source_message(const struct source_msg* m, long long now);   /* every messa
 void source_tick(long long now);
 void source_want(int which, int on);   /* 0 the music (0x315), 1 the prompts (0x31A) */
 int source_held(int which);
+void source_track(const char* title, const char* artist, const char* album);   /* any thread: CurrentAudioFileInfo */
 int source_taken(int which);           /* given up for another source the driver picked, until wanted anew */
 int source_refused(int which);         /* refused, unanswered or not in this car, since last wanted anew */
 int source_busy(void);                 /* a build or removal awaited, or a route held */

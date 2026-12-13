@@ -553,7 +553,10 @@ static void now_playing(const unsigned char* p, unsigned n)
     if ((g = prm_find(p, n, 0, &len)) != 0) {   /* the song: 1 title, 4 duration in ms, 6 album, 12 artist */
         if (np_text(g, len, 1, g_np.title, sizeof(g_np.title)) | np_text(g, len, 12, g_np.artist, sizeof(g_np.artist)) |
             np_text(g, len, 6, g_np.album, sizeof(g_np.album)))
+        {
             ++g_np.track;   /* the cover stays until the next one came: it may arrive before the title (car 2026-11-24) */
+            source_track(g_np.title, g_np.artist, g_np.album);   /* the cluster and the HUD (cp_source_evo.c) */
+        }
         if ((v = prm_find(g, len, 4, &l2)) != 0 && l2 >= 4)
             g_np.duration = get32(v) / 1000;
     }

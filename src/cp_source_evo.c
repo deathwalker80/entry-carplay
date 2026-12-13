@@ -41,6 +41,7 @@
  * Nothing here runs until the program is registered as the owner of 0x24.0x70 (cp_knob_evo.c, the head unit's library).
  * The vMOST messages come and go through cp_knob_evo.c's connection: source_message() from its reader, source_tick()
  * on its loop (its thread only), the send function back to it; source_want() and source_held() from the sound's threads. */
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -63,6 +64,7 @@
 #define F_TRACK 0x434       /* TrackInformation: the steering wheel arrows */
 #define F_CP_INPUT 0xcd3    /* AuxIn_CarPlayControllerInput: its PTT byte is the voice button */
 #define F_REQCONN 0xce5     /* RequestConnection (BMW, read in the factory CARPLAY) */
+#define F_FILEINFO 0xc9d    /* CurrentAudioFileInfo: the track's title, artist and album for the cluster and the HUD */
 #define OP_GET 0x1
 #define OP_STARTRESULT 0x2
 #define OP_STARTRESULTACK 0x6
@@ -125,7 +127,95 @@ static struct {
     int ntable, nbefore;
     unsigned table_gen;                  /* tables received */
     uint16_t previous;                   /* the source 0x315 took the place of; 0 unknown */
+    unsigned info_sent;                  /* the track details' generation last sent to iDrive */
+    long long info_at;
 } S;
+
+/* CurrentAudioFileInfo 0xC9D, as the factory CARPLAY writes it (Jiraiya43's EntryNav2-Android-Auto,
+ * platform/audio_file_info.hpp, read in CARPLAY and libhmil6services): [00 01] RelativeObjectPosition, [01 2A]
+ * ResultData (one byte: bits 1 title, 3 artist, 5 album), then the three texts, each [00] UTF-16BE [00 00]. iDrive
+ * (0x0100) asks for it with a Get when 0x315 is granted and shows it on the cluster's list and the HUD. The texts come
+ * from the iAP2 thread (source_track), the Status goes from the reader's thread. */
+#define TEXT_UNITS 60
+static pthread_mutex_t g_info_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t g_info[4 + 3 * (3 + 4 * TEXT_UNITS)] = {0x00, 0x01, 0x01, 0x2a, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static unsigned g_info_len = 13, g_info_gen;   /* under g_info_lock; 13 = three empty texts */
+
+/* One text as [00] UTF-16BE [00 00], TEXT_UNITS code units at most (a character past them left out whole); a byte that
+ * does not start a whole UTF-8 sequence, or a surrogate, becomes '?'. Returns the bytes written. */
+static unsigned most_text(uint8_t* o, const char* text)
+{
+    const unsigned char* p = (const unsigned char*)text;
+    unsigned n = 0, units = 0;
+    o[n++] = 0;
+    while (*p) {
+        uint32_t c = *p;
+        unsigned len = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0, k;
+        if (!len) {
+            c = '?';
+            len = 1;
+        } else if (len > 1) {
+            c &= 0x7fu >> len;
+            for (k = 1; k < len && (p[k] & 0xc0) == 0x80; ++k)   /* stops at the NUL too */
+                c = c << 6 | (p[k] & 0x3f);
+            if (k < len) {
+                c = '?';
+                len = 1;
+            }
+        }
+        p += len;
+        if ((c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff)
+            c = '?';
+        if (units + (c > 0xffff ? 2 : 1) > TEXT_UNITS)
+            break;
+        if (c > 0xffff) {
+            c -= 0x10000;
+            o[n++] = (uint8_t)(0xd8 | c >> 18);
+            o[n++] = (uint8_t)(c >> 10);
+            o[n++] = (uint8_t)(0xdc | (c >> 8 & 0x3));
+            o[n++] = (uint8_t)c;
+            units += 2;
+        } else {
+            o[n++] = (uint8_t)(c >> 8);
+            o[n++] = (uint8_t)c;
+            ++units;
+        }
+    }
+    o[n++] = 0;
+    o[n++] = 0;
+    return n;
+}
+
+void source_track(const char* title, const char* artist, const char* album)
+{
+    uint8_t b[sizeof(g_info)];
+    unsigned n = 4;
+    memcpy(b, g_info, 4);
+    n += most_text(b + n, title);
+    n += most_text(b + n, artist);
+    n += most_text(b + n, album);
+    pthread_mutex_lock(&g_info_lock);
+    memcpy(g_info, b, n);
+    g_info_len = n;
+    ++g_info_gen;
+    pthread_mutex_unlock(&g_info_lock);
+}
+
+static int put(uint16_t addr, uint8_t fb, uint8_t inst, uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n);
+
+/* The track details to addr (the asker of a Get, or 0xffff when the track changed). */
+static void send_info(uint16_t addr, long long now)
+{
+    uint8_t b[sizeof(g_info)];
+    unsigned n;
+    pthread_mutex_lock(&g_info_lock);
+    n = g_info_len;
+    memcpy(b, g_info, n);
+    S.info_sent = g_info_gen;
+    pthread_mutex_unlock(&g_info_lock);
+    S.info_at = now;
+    put(addr, AUX_FB, AUX_INST, F_FILEINFO, OP_STATUS, b, n);
+}
 
 static void slog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void slog(const char* fmt, ...)
@@ -487,6 +577,10 @@ void source_message(const struct source_msg* m, long long now)
          * previous; AuxIn_CarPlayControllerInput 0xcd3 Set [?][rotary][back][up][down][left][right][PTT]: the PTT
          * byte = the voice button -> Siri (the controller itself comes to CarPlay from E5, cp_knob_evo.c).
          * Not answered: an error here did not stop the car sending them, a wrong Status might confuse its display. */
+        if (m->fkt == F_FILEINFO && m->op == OP_GET) {
+            send_info(m->addr, now);
+            return;
+        }
         if (m->fkt == F_TRACK && (m->op == 0x3 || m->op == 0x4)) {
             knob_key(m->op == 0x3 ? "K 87 1" : "K 88 1");
             knob_key(m->op == 0x3 ? "K 87 0" : "K 88 0");
@@ -573,6 +667,14 @@ static void give_back(int k, long long now)
 void source_tick(long long now)
 {
     int i;
+    if (S.held[0] && now - S.info_at >= 1000) {   /* a new track while the music is on the car: once a second at most */
+        unsigned gen;
+        pthread_mutex_lock(&g_info_lock);
+        gen = g_info_gen;
+        pthread_mutex_unlock(&g_info_lock);
+        if (gen != S.info_sent)
+            send_info(0xffff, now);
+    }
     for (i = 0; i < SOURCES; ++i)
         if ((S.src[i].state == S_ALLOCATING || S.src[i].state == S_DEALLOCATING) && now - S.src[i].since > STREAM_MS) {
             uint8_t zero = 0, nr = (uint8_t)(i + 1);

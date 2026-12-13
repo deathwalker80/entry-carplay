@@ -88,6 +88,9 @@ test:
 	$(HOST_CC) -O1 -g -Wall -Wextra -std=gnu99 -D_GNU_SOURCE $(INC) src/test_touch_host.c src/cp_touch_evo.c -pthread \
 	    -o build/host/test_touch_host
 	./build/host/test_touch_host
+	$(HOST_CC) -O1 -g -Wall -Wextra -std=gnu99 -D_GNU_SOURCE $(INC) src/test_fileinfo_host.c src/cp_source_evo.c -pthread \
+	    -o build/host/test_fileinfo_host
+	./build/host/test_fileinfo_host
 
 clean:
 	rm -rf build
