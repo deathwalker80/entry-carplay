@@ -152,6 +152,8 @@ int airplay_connected(void);            /* the event channel is up */
 /* ---- cp_display_evo.c: the picture on the EntryEvo's screen (car decoder libxsvideo + LayerManagerControl) ---- */
 
 int display_open(unsigned w, unsigned h);
+/* the head unit's screen in pixels (the HMI's full-screen layer, LayerManagerControl, read only): 0, or -1 */
+int display_screen_size(unsigned* w, unsigned* h);
 void display_au(const unsigned char* params, unsigned pn, const unsigned char* au, unsigned an, int key);
 void display_close(void);
 int display_file(const char* path, unsigned w, unsigned h, int seconds);   /* --show FILE */

@@ -34,6 +34,17 @@ fresh; $R ./test_display 0 ../../assets/prova-schermo.h264 6 > out.txt 2>&1
 grep -q "(7 key) shown in 2 pass" out.txt; check $? "--show: the test clip cut into pictures (4 key frames per pass)"
 fresh; ! qemu-arm-static -L /usr/arm-linux-gnueabihf ./test_display 5 > out.txt 2>&1
 grep -q "libxsvideo missing" out.txt; check $? "no car libraries: refused, nothing done"
+# the screen's size, read only: 6.5, 8.8 and 10.25 inch; a size out of range or LayerManagerControl failing: none
+fresh; $R ./test_display size > out.txt 2>&1
+grep -q "TEST: screen 800x480" out.txt && ! grep -q "^set" /tmp/fakeivi/calls.log; check $? "screen size 800x480 read, nothing changed"
+fresh; echo "1280 480" > /tmp/fakeivi/size; $R ./test_display size > out.txt 2>&1
+grep -q "TEST: screen 1280x480" out.txt; check $? "screen size 1280x480 (8.8 inch)"
+fresh; echo "1440 540" > /tmp/fakeivi/size; $R ./test_display size > out.txt 2>&1
+grep -q "TEST: screen 1440x540" out.txt; check $? "screen size 1440x540 (10.25 inch)"
+fresh; echo "4000 480" > /tmp/fakeivi/size; ! $R ./test_display size > out.txt 2>&1
+grep -q "TEST: no size" out.txt; check $? "a size out of range: none"
+fresh; touch /tmp/fakeivi/broken; ! $R ./test_display size > out.txt 2>&1
+grep -q "TEST: no size" out.txt; check $? "LayerManagerControl failing: no size"
 # the session's way (a helper process fed through a pipe): built for this PC, qemu-arm cannot start a second ARM program
 mkdir -p libn
 cc -shared -fPIC -DXSV fake_xsv.c -o libn/libxsvideo.so.4

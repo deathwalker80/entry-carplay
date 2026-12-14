@@ -30,8 +30,9 @@
  * EntryEvo options: --scan (list the Apple device, change nothing), --i2c-probe (read only: does anything answer at
  * 0x10 / 0x11 on each I2C bus, the addresses of the Apple chips), --stop-after acp (only the chip: version and
  * certificate, no signature), --acp-bus N / --acp-addr 0xNN (default i2c-0, 0x10), --width / --height / --mm W H
- * (default 800 x 480, 142 x 85 mm), --display (the picture on the head unit's screen through the car's own decoder,
- * see cp_display_evo.c), --show FILE (a recorded Annex B stream on the screen for --seconds, no iPhone),
+ * (default 800 x 480, 142 x 85 mm; with --display and none of them, the head unit's screen as LayerManagerControl
+ * gives it: 800x480, 1280x480 or 1440x540), --display (the picture on the head unit's screen through the car's own
+ * decoder, see cp_display_evo.c), --show FILE (a recorded Annex B stream on the screen for --seconds, no iPhone),
  * --udev-hold (while this program runs, the head unit's 99-ipod.rules without its lines that put the iPhone back into
  * configuration 2: a copy bind-mounted over it, RAM only, undone at the end).
  * Default state directory: /tmp/entry-cp/state (RAM: nothing is written to the flash unless --state says so).
@@ -244,7 +245,7 @@ static int hold_start(void)
 int main(int argc, char** argv)
 {
     static const char* steps[] = {"", "usb", "iap2", "net", "airplay", "video"};
-    int scan = 0, acp_only = 0, hold = 0, probe = 0;
+    int scan = 0, acp_only = 0, hold = 0, probe = 0, size_given = 0;
     const char* show = 0;
     int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0, sniff_seconds = 0;
     struct iap2_carplay cp;
@@ -355,13 +356,16 @@ int main(int argc, char** argv)
             ++i;
         } else if (!strcmp(a, "--width") && v) {
             g_opt.width = atoi(v);
+            size_given = 1;
             ++i;
         } else if (!strcmp(a, "--height") && v) {
             g_opt.height = atoi(v);
+            size_given = 1;
             ++i;
         } else if (!strcmp(a, "--mm") && v && i + 2 < argc) {
             g_opt.width_mm = atoi(v);
             g_opt.height_mm = atoi(argv[i + 2]);
+            size_given = 1;
             i += 2;
         } else if (!strcmp(a, "--stop-after") && v) {
             unsigned k;
@@ -442,6 +446,27 @@ int main(int argc, char** argv)
         return touch_probe(touch_seconds) ? 1 : 0;
     if (knob_seconds > 0)
         return knob_probe(knob_seconds) ? 1 : 0;
+    if (g_opt.display && !size_given) {   /* the stream as big as the unit's screen: 6.5, 8.8 or 10.25 inch */
+        unsigned sw, sh;
+        if (!display_screen_size(&sw, &sh)) {
+            /* the panels' sizes (8:3 or 5:3): 6.5" 800x480 141x85 mm, 8.8" 1280x480 209x78 mm, 10.25" 1440x540 244x91 mm */
+            static const struct { unsigned w, h; int mw, mh; } panel[] = {
+                {800, 480, 142, 85}, {1280, 480, 209, 78}, {1440, 540, 244, 91}};
+            unsigned k;
+            g_opt.width = (int)sw;
+            g_opt.height = (int)sh;
+            g_opt.width_mm = (int)(sw * 163 / 1000);   /* not one of them: 0.163 mm a pixel, as the 8.8" */
+            g_opt.height_mm = (int)(sh * 163 / 1000);
+            for (k = 0; k < sizeof(panel) / sizeof(panel[0]); ++k)
+                if (panel[k].w == sw && panel[k].h == sh) {
+                    g_opt.width_mm = panel[k].mw;
+                    g_opt.height_mm = panel[k].mh;
+                }
+            say("entry_carplay: the head unit's screen is %ux%u: CarPlay at %dx%d, %dx%d mm", sw, sh, g_opt.width,
+                g_opt.height, g_opt.width_mm, g_opt.height_mm);
+        } else
+            say("entry_carplay: the screen's size not read: CarPlay at %dx%d", g_opt.width, g_opt.height);
+    }
     if (g_opt.touch_panel_w <= 0 || g_opt.touch_panel_h <= 0) {   /* the panel's pixels: the screen's, unless told */
         g_opt.touch_panel_w = g_opt.width;
         g_opt.touch_panel_h = g_opt.height;

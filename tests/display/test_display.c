@@ -17,6 +17,12 @@ int main(int argc, char** argv)
     int i, frames = argc > 1 ? atoi(argv[1]) : 90;
     if (argc > 1 && !strcmp(argv[1], "--show-pipe"))   /* the helper started by display_child_open */
         return display_pipe(800, 480) ? 1 : 0;
+    if (argc > 1 && !strcmp(argv[1], "size")) {   /* test_display size: the screen's size, read only */
+        unsigned w = 0, h = 0;
+        if (display_screen_size(&w, &h)) { say("TEST: no size"); return 1; }
+        say("TEST: screen %ux%u", w, h);
+        return 0;
+    }
     if (argc > 2 && !strcmp(argv[1], "pipe")) {   /* test_display pipe N: the session's way, through the helper */
         frames = atoi(argv[2]);
         if (display_child_open(800, 480)) { say("TEST: display_child_open failed"); return 1; }

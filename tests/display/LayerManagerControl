@@ -7,7 +7,8 @@ case "$1 $2" in
 "get layer")
   echo "layer $3 (0x$(printf %x $3))"
   echo "---------------------------------------"
-  echo "- destination region:   x=0, y=0, w=800, h=480"
+  set -- $1 $2 $3 $(cat $S/size 2>/dev/null || echo 800 480)
+  echo "- destination region:   x=0, y=0, w=$4, h=$5"
   echo "- visibility:           $(cat $S/layervis 2>/dev/null || echo 1)"
   printf -- "- surface render order: "; for i in $(cat $S/order); do printf "%d(0x%x), " $i $i; done; echo
   exit 0;;

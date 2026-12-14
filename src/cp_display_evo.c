@@ -440,6 +440,35 @@ void display_close(void)
         g_done, g_dropped, g_reused);
 }
 
+/* The screen's size, read only: 800x480 (6.5 inch), 1280x480 (8.8), 1440x540 (10.25) on the EntryNav2 units; the
+ * stream offered to the iPhone is made the same, else the picture is stretched (8.8 inch screen, 2026-12-14) */
+int display_screen_size(unsigned* w, unsigned* h)
+{
+    char out[4096], l[16];
+    const char* d;
+    const char* pw;
+    const char* ph;
+    setenv("XDG_RUNTIME_DIR", "/run/system/0", 0);
+    setenv("WAYLAND_DISPLAY", "wayland-0", 0);
+    if (find_lmc())
+        return -1;
+    hex(l, sizeof(l), LAYER_ID);
+    if (lmc(out, sizeof(out), "get", "layer", l, 0, 0, 0, 0, 0, 0)) {
+        say("display: screen size: get layer 0x%08x failed: %.300s", LAYER_ID, out);
+        return -1;
+    }
+    d = strstr(out, "destination region:");
+    pw = d ? strstr(d, "w=") : 0;
+    ph = d ? strstr(d, "h=") : 0;
+    if (!pw || !ph || atoi(pw + 2) < 320 || atoi(pw + 2) > 1920 || atoi(ph + 2) < 240 || atoi(ph + 2) > 1080) {
+        say("display: screen size not read from layer 0x%08x:\n%s", LAYER_ID, out);
+        return -1;
+    }
+    *w = (unsigned)atoi(pw + 2);
+    *h = (unsigned)atoi(ph + 2);
+    return 0;
+}
+
 int display_open(unsigned w, unsigned h)
 {
     static int registered;
