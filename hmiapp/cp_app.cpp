@@ -52,7 +52,15 @@ bmw::PluginApp* g_runApp = nullptr;
 long g_initTime = 0;
 bool g_lived = false, g_stable = false;
 bool g_blankVisible = false;  // state 13 visible, as its handler last said
-bool g_menuVisible = false;
+bool g_menuVisible = false;   // state 10 or 14 focused, as its handler last said
+// The blank page under CarPlay is reached through our menu: its event (52) from any other iDrive screen does nothing
+// (Lino's bench 15/12: never visible, iDrive's Media list kept the controller under CarPlay; oguzkarcan's app goes
+// through its menu too). Wanted while our menu opens; the poll sends it once the menu has the focus.
+bool g_holdWanted = false;
+long g_holdAskedAt = 0;   // monoSeconds of the last menu opening for it
+int g_holdTries = 0;
+const long kHoldWaitS = 3;   // the menu not focused in 3 s: opened again
+const int kHoldTriesMax = 3;
 char g_lastState[16] = "";
 unsigned g_entryText = 0, g_showText = 0, g_stateText = 0;
 int g_startOnShown = -1, g_usbShown = -1, g_keepShown = -1;
@@ -254,12 +262,31 @@ void showMenu(bmw::PluginApp* app, const char* state) {
     }
 }
 
+void openMenu(bmw::PluginApp* app) {
+    app->triggerEvent(wirelessMenu() ? kEvOpenMenuWireless : kEvOpenMenu);
+}
+
+// iDrive on the blank page under CarPlay's picture: straight from our menu, else our menu first (the poll goes on).
+void holdUnderCarPlay(bmw::PluginApp* app, const char* why) {
+    if (g_menuVisible) {
+        g_holdWanted = false;
+        app->triggerEvent(kEvHold);
+        alog("hold: %s: blank page asked from our menu", why);
+        return;
+    }
+    g_holdWanted = true;
+    g_holdTries = 1;
+    g_holdAskedAt = monoSeconds();
+    openMenu(app);
+    alog("hold: %s: our menu first, then the blank page", why);
+}
+
 // CarPlay on the screen: iDrive on the blank page under it.
 void showCarPlay(bmw::PluginApp* app, const char* why) {
     const bool told = sendShow();
     alog("%s: CarPlay asked on the screen (%s)", why, told ? "told" : "no session");
     if (told) {
-        app->triggerEvent(kEvHold);
+        holdUnderCarPlay(app, why);
     }
 }
 
@@ -272,12 +299,10 @@ bool onEntry(void* self, const bmw::Parcel&) {
         bmw::PluginApp* app = static_cast<bmw::PluginApp*>(self);
         char state[16];
         readState(state, sizeof(state));
-        alog("entry: Apple CarPlay selected (%s)", state);
-        if (connected(state)) {
-            showCarPlay(app, "entry");
-        } else {
-            app->triggerEvent(wirelessMenu() ? kEvOpenMenuWireless : kEvOpenMenu);
-        }
+        alog("entry: Apple CarPlay selected (%s): the menu", state);
+        // always the menu, as oguzkarcan's and Jiraiya43's: with the iPhone in, "Open Apple CarPlay" shows it, and
+        // "Stop Apple CarPlay" stays reachable (Lino's bench 15/12: the row went straight to CarPlay, no stop)
+        openMenu(app);
     } catch (abi::__forced_unwind&) {
         throw;
     } catch (...) {
@@ -412,7 +437,11 @@ bool onKeepLogsToggle(void*, const bmw::Parcel&) {
 
 bool onMenuFocus(void*, const bmw::Parcel& p) {
     try {
-        g_menuVisible = parcelBool(p);
+        const bool v = parcelBool(p);
+        if (v != g_menuVisible) {
+            alog("menu %s", v ? "focused" : "left");
+        }
+        g_menuVisible = v;
     } catch (abi::__forced_unwind&) {
         throw;
     } catch (...) {
@@ -455,14 +484,34 @@ void statusRun(void*) {
         if (strcmp(state, g_lastState)) {
             alog("CarPlay: %s -> %s", g_lastState[0] ? g_lastState : "-", state);
             // CarPlay came on the screen by itself (the iPhone plugged in): iDrive under it on the blank page
-            if (!strcmp(state, "shown") && !g_blankVisible) {
-                app->triggerEvent(kEvHold);
+            if (!strcmp(state, "shown") && !g_blankVisible && !g_holdWanted) {
+                holdUnderCarPlay(app, "CarPlay on the screen");
             }
             // CarPlay left the screen (its car icon, or the iPhone gone) while iDrive was on the blank page: the menu
             if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible) {
-                app->triggerEvent(wirelessMenu() ? kEvOpenMenuWireless : kEvOpenMenu);
+                openMenu(app);
             }
             snprintf(g_lastState, sizeof(g_lastState), "%s", state);
+        }
+        if (g_holdWanted) {
+            if (strcmp(state, "shown")) {
+                g_holdWanted = false;
+                alog("hold: CarPlay no longer on the screen (%s): blank page not asked", state);
+            } else if (g_menuVisible) {
+                g_holdWanted = false;
+                app->triggerEvent(kEvHold);
+                alog("hold: our menu has the focus: blank page asked");
+            } else if (now - g_holdAskedAt >= kHoldWaitS) {
+                if (g_holdTries >= kHoldTriesMax) {
+                    g_holdWanted = false;
+                    alog("hold: our menu did not get the focus after %d openings: left as it is", g_holdTries);
+                } else {
+                    ++g_holdTries;
+                    g_holdAskedAt = now;
+                    openMenu(app);
+                    alog("hold: our menu opened again (%d)", g_holdTries);
+                }
+            }
         }
         showMenu(app, state);
     } catch (abi::__forced_unwind&) {
@@ -577,7 +626,9 @@ void destroyApp(void* app) {
         if (app == g_app) {
             g_runApp = nullptr;
             g_app = nullptr;
-            g_blankVisible = g_menuVisible = false;
+            g_blankVisible = g_menuVisible = g_holdWanted = false;
+            g_holdAskedAt = 0;
+            g_holdTries = 0;
             g_lastState[0] = '\0';
             g_entryText = g_showText = g_stateText = 0;
             g_startOnShown = g_usbShown = g_keepShown = -1;

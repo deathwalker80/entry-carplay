@@ -1,8 +1,8 @@
 # The "Apple CarPlay" row of iDrive's Media menu (EntryNav2)
 
 `libEntryCarPlayDW.so` is an iDrive plugin, loaded by HmiMain3D from `/opt/hmi/data/ro/Plugins/EntryCarPlayDW`. It adds
-"Apple CarPlay" to the Media menu, with the CarPlay icon: when an iPhone is connected it puts CarPlay back on the
-screen, otherwise it opens its menu (also shown when CarPlay is left with its car icon). The menu, as Jiraiya43's:
+"Apple CarPlay" to the Media menu, with the CarPlay icon: it always opens its menu, with the iPhone connected too, as
+oguzkarcan's and Jiraiya43's (also shown when CarPlay is left with its car icon). The menu, as Jiraiya43's:
 
 - **Open Apple CarPlay** (or "Plug the iPhone in with its cable"): CarPlay on the screen; after a stop, the service
   starts it again;
@@ -18,7 +18,8 @@ screen, otherwise it opens its menu (also shown when CarPlay is left with its ca
 At its start it reads the brand as iDrive is coded (`cp_coding.hpp`, the variant `va_HMI_BRAND_mini`, as Jiraiya43's
 Android Auto reads it, with the same check of iDrive's variant server before any call) and writes `mini` or `bmw` for
 CarPlay's car icon; not read, the brand chosen at the installation stays. While CarPlay is on the screen it keeps iDrive
-on a blank page underneath. It talks to the CarPlay service only through files (`cp_contract.hpp`) and never waits for
+on a blank page underneath, reached through its menu: the blank page's event from any other iDrive screen does nothing
+(bench, 15 Dec 2026), so the menu is opened first and the blank page asked once the menu has the focus. It talks to the CarPlay service only through files (`cp_contract.hpp`) and never waits for
 it.
 
 **Works on the bench** (12 Dec 2026, EntryEvo without Wi-Fi: iDrive came back up steady with the plugin loaded, the
