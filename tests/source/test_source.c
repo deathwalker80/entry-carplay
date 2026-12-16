@@ -275,6 +275,20 @@ int main(void)
         in(0x0100, 0x24, 0x70, 0xce5, 0x6, rq, 6, 32100);
         check(nsent == b + 2 && sent[b + 1].m.op == 0xf && sent[b + 1].d[0] == 0x03, "a short RequestConnection: error, not confirmed");
     }
+    /* the car's notification requests (0x001): answered as before (error 03), not logged after the first 20, and the
+     * 400 lines of the routes not used up by them */
+    {
+        int k, answered = 0;
+        for (k = 0; k < 600; ++k) {
+            nsent = 0;
+            in(0x0100, 0x24, 0x70, 0x001, 0x1, 0, 0, 33000 + k);
+            answered += nsent == 1 && sent[0].m.fkt == 0x001 && sent[0].m.op == 0xf && sent[0].d[0] == 0x03;
+        }
+        check(answered == 600, "600 notification requests: each answered error 03");
+        nsent = 0;
+        in(0x0100, 0x24, 0x70, 0x434, 0x1, 0, 0, 33700);
+        check(nsent == 1 && sent[0].m.op == 0xf, "another request after them: still answered");
+    }
     if (!fails)
         printf("SOURCE TEST OK\n");
     return fails ? 1 : 0;

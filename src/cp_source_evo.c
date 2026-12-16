@@ -100,6 +100,8 @@ struct route {
 static struct {
     source_send_fn send;
     unsigned lines;
+    unsigned notes;                      /* the car's notification requests (0x001) seen */
+    int quiet;                           /* a notification being answered: not logged */
     struct {
         int state;
         uint16_t asker;        /* the address the Allocate / DeAllocate came from: its Result goes there */
@@ -181,6 +183,8 @@ static int put(uint16_t addr, uint8_t fb, uint8_t inst, uint16_t fkt, uint32_t o
     m.len = (uint16_t)n;
     m.data = d;
     rc = S.send ? S.send(&m) : -1;
+    if (S.quiet)
+        return rc;
     hex(h, sizeof(h), d, n);
     slog("-> %04x %02x.%02x 0x%03x op 0x%x:%s%s", addr, fb, inst, fkt, (unsigned)op, h, rc ? " (NOT taken by vmostd)" : "");
     return rc;
@@ -449,6 +453,16 @@ void source_message(const struct source_msg* m, long long now)
     char h[3 * 40 + 1];
     if (m->fblock == AUX_FB && m->inst == AUX_INST && m->op <= 8) {
         hex(h, sizeof(h), m->data, m->len > 40 ? 40 : m->len);
+        /* the car's notification requests (0x001): dozens a start, they filled the 400 lines in about a minute and hid
+         * the routes' answers (zukica's car, 2026-12-11): the first 20 logged, apart, their answers not */
+        if (m->fkt == 0x001) {
+            if (++S.notes <= 20)
+                say("source: <- %04x asks 0x001 op 0x%x:%s%s", m->addr, (unsigned)m->op, h, S.notes == 20 ? " (no more of these)" : "");
+            S.quiet = 1;
+            answer_error(m->addr, m->fkt, 0x03, 0, 0);   /* function not available here, as before */
+            S.quiet = 0;
+            return;
+        }
         slog("<- %04x asks 0x%03x op 0x%x:%s", m->addr, m->fkt, (unsigned)m->op, h);
         if ((m->fkt == F_ALLOCATE || m->fkt == F_DEALLOCATE || m->fkt == F_ACTIVITY) && m->op != OP_STARTRESULT) {
             answer_error(m->addr, m->fkt, 0x04, 0, 0);   /* op type not available, as the factory stub does */
