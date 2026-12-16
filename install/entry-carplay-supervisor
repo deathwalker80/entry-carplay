@@ -212,8 +212,10 @@ while :; do
     log "iPhone in: CarPlay session $n"
     guard_on || log "the guard rule could not be written"
     firewall_undo
+    # --car-audio: CarPlay's sound to the car's speakers (its own source 24.70, routes 0x315 / 0x31A), as in zukica's
+    # X1 F48 (2026-12-11, PR #1); a route the car refuses leaves the sound as it was
     LD_LIBRARY_PATH=/usr/lib:/usr/local/lib $D/entry_carplay --display --touch --knob --alsa-out entertainment \
-        --alsa-mic mic1 --oem $OEM --state $V/state --ui $R --udev-hold >$L 2>&1 &
+        --alsa-mic mic1 --oem $OEM --state $V/state --ui $R --udev-hold --car-audio >$L 2>&1 &
     child=$!
     wait $child
     rc=$?
