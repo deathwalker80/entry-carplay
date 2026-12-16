@@ -9,6 +9,14 @@ static int fails;
 static struct { struct source_msg m; uint8_t d[64]; } sent[128];
 static int nsent;
 static int refuse_send;
+static char keys[16][16];   /* the key lines to CarPlay (knob_key) */
+static int nkeys;
+
+void knob_key(const char* line)
+{
+    if (nkeys < 16)
+        snprintf(keys[nkeys++], sizeof(keys[0]), "%s", line);
+}
 
 void say(const char* fmt, ...)
 {
@@ -288,6 +296,24 @@ int main(void)
         nsent = 0;
         in(0x0100, 0x24, 0x70, 0x434, 0x1, 0, 0, 33700);
         check(nsent == 1 && sent[0].m.op == 0xf, "another request after them: still answered");
+    }
+    /* the steering wheel keys while CarPlay is the source (zukica's car, 2026-12-11): TrackInformation 0x434 Increment /
+     * Decrement = next / previous, AuxIn_CarPlayControllerInput 0xcd3 PTT byte = Siri; not answered */
+    {
+        static const uint8_t step1[4] = {0, 0, 0, 1};
+        static const uint8_t ptt_on[8] = {0, 0, 0, 0, 0, 0, 0, 1}, ptt_off[8] = {0};
+        nsent = 0;
+        nkeys = 0;
+        in(0x0105, 0x24, 0x70, 0x434, 0x3, step1, 4, 35000);
+        in(0x0105, 0x24, 0x70, 0x434, 0x4, step1, 4, 35100);
+        check(nkeys == 4 && !strcmp(keys[0], "K 87 1") && !strcmp(keys[1], "K 87 0") && !strcmp(keys[2], "K 88 1")
+              && !strcmp(keys[3], "K 88 0") && nsent == 0, "right / left arrow: next / previous track pressed and let go, not answered");
+        nkeys = 0;
+        in(0x0105, 0x24, 0x70, 0xcd3, 0x0, ptt_on, 8, 35200);
+        in(0x0105, 0x24, 0x70, 0xcd3, 0x0, ptt_on, 8, 35250);
+        in(0x0105, 0x24, 0x70, 0xcd3, 0x0, ptt_off, 8, 35300);
+        check(nkeys == 2 && !strcmp(keys[0], "K 84 1") && !strcmp(keys[1], "K 84 0") && nsent == 0,
+              "voice button: Siri down once, up once, not answered");
     }
     if (!fails)
         printf("SOURCE TEST OK\n");
