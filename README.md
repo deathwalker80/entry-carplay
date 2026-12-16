@@ -11,7 +11,7 @@ downloads the release archives of this repository.
 
 ## Status
 
-**Experimental, never used in a car.** Tried on a bench EntryEvo (software `202402191339`, 800x480 touchscreen, iDrive
+**Experimental.** Used in one car (below, by zukica) and tried on a bench EntryEvo (software `202402191339`, 800x480 touchscreen, iDrive
 controller, no Wi-Fi), with an iPhone over the USB cable:
 
 | | Bench result |
@@ -22,10 +22,25 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | iDrive controller (turn, push, MENU) | works |
 | Car icon in CarPlay (BMW or MINI): back to iDrive; controller held 2 s: back to CarPlay | works; the return after the iPhone ended the picture (bench, 0.0.17) fixed, not tried yet |
 | iPhone given back to the unit at the end (its own music over USB works again, no cable unplugged) | works |
-| **Sound to the speakers** | **not yet**: written, tried on the PC only (`--car-audio`, below) |
+| **Sound to the speakers** | not tried on the bench yet; works in zukica's car (below). The service starts `entry_carplay` with `--car-audio` |
 | Microphone (Siri, calls) | not tried (the bench has no microphone) |
 | The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | works |
 | The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | works on the bench (12 Dec, under its earlier folder `Plugins/EntryCarPlay`: iDrive back up with the plugin loaded, the row with its icon brings CarPlay back); renamed `EntryCarPlayDW` since, not tried yet; not in a car yet |
+
+### In a car
+
+[zukica](https://github.com/zukica) ran `entry_carplay` in a BMW X1 F48 (EntryNav2 without Wi-Fi, software
+`202003311616`, 1280x480 touchscreen, factory HUD, iPhone 13) and sent what was missing there (PR #1 and #2, his write-up:
+[Entrynav2-wired-carplay-no-wifi-port](https://github.com/zukica/Entrynav2-wired-carplay-no-wifi-port)):
+
+| | In his car |
+|---|---|
+| CarPlay session, picture, touchscreen, iDrive controller | works |
+| Sound to the speakers (`--car-audio`): music under `0x315`, navigation prompts under `0x31A`, the radio built again at the end | works, once the source answers `RequestConnection 0xce5` and the audio stream manager `0xF3.08` is copied (his fix) |
+| Siri's route `0x319` | refused by the car (ErrorAck `07 01 03 19`) |
+| Steering wheel arrows: next / previous track; voice button: Siri | the arrows work; the voice button not tried |
+| Reverse gear: CarPlay steps aside for the camera / PDC, comes back above 12 km/h | works |
+| Route guidance to `127.0.0.1:42043` (UDP) for a HUD forwarder | works with his forwarder (a separate program) |
 
 ### Sound to the speakers
 
@@ -36,15 +51,18 @@ the factory program (`src/cp_source_evo.c`):
 - it registers as AuxiliaryInput `0x24` instance `0x70` (not when the factory `CARPLAY` runs, on a unit with Wi-Fi);
 - it asks the ConnectionMaster (`0x03.00`) for CarPlay's routes as `CARPLAY` does: `0x315` for the music (on
   `entertainment`), `0x31A` for the prompts (on `carplay_alt`), `0x319` for Siri (on `tts`);
-- it answers the car's Allocate, DeAllocate and SourceActivity, the channels asked of the unit's audio stream manager
-  (`SUP_AUDIO_STREAM_MGR`, `0xF3.08`);
+- it answers the car's RequestConnection (`0xce5`, ResultAck `[handle][requester][1]`), Allocate, DeAllocate and
+  SourceActivity, the channels asked of the unit's audio stream manager (`SUP_AUDIO_STREAM_MGR`, `0xF3.08`, whose
+  answers vmostd hands only to a copy of it);
 - at the end it builds again the source the music took the place of; another source picked in iDrive is left alone
   and the iPhone is told;
 - the sound is converted to the DSP's 44.1 kHz with a windowed sinc (`src/cp_resample.c`, measured in
   `tests/resample`).
 
-The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent. Not tried
-on the bench yet: `--audio-route-test S` is the first test (a tone on the speakers under `0x315`, then under `0x31A`).
+The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent.
+`--audio-route-test S` tries it with a tone (under `0x315`, then under `0x31A`). While CarPlay is the source, the car
+sends the steering wheel arrows (TrackInformation `0x434`) and the voice button (`0xcd3`) to it: next / previous track
+and Siri.
 
 ## What the release installs
 
@@ -84,7 +102,8 @@ devices alone and CarPlay takes only them: one phone each.
 ## The iDrive menu row (`hmiapp/`)
 
 An iDrive app (a plugin of `HmiMain3D`) for an "Apple CarPlay" row in the Media menu, next to Android Auto's: it shows
-CarPlay again, and holds the options (start with the iPhone, car icon). It is a separate program, built on Jiraiya43's
+CarPlay again, and holds the options (start with the iPhone, car icon). In reverse gear (CDS `driving.gear`) it moves
+CarPlay aside for iDrive's camera and PDC, and back once the car goes faster than 12 km/h (zukica). It is a separate program, built on Jiraiya43's
 iDrive app framework, under the PolyForm Noncommercial License 1.0.0 (`hmiapp/README.md`). Installed in
 `/opt/hmi/data/ro/Plugins/EntryCarPlayDW`. It worked on the bench under its earlier name and folder
 (`Plugins/EntryCarPlay`); the renamed one and a car are not tried yet.

@@ -19,7 +19,10 @@ At its start it reads the brand as iDrive is coded (`cp_coding.hpp`, the variant
 Android Auto reads it, with the same check of iDrive's variant server before any call) and writes `mini` or `bmw` for
 CarPlay's car icon; not read, the brand chosen at the installation stays. While CarPlay is on the screen it keeps iDrive
 on a blank page underneath, reached through its menu: the blank page's event from any other iDrive screen does nothing
-(bench, 15 Dec 2026), so the menu is opened first and the blank page asked once the menu has the focus. It talks to the CarPlay service only through files (`cp_contract.hpp`) and never waits for
+(bench, 15 Dec 2026), so the menu is opened first and the blank page asked once the menu has the focus. In reverse gear (CDS
+`driving.gear` 2, `driving.speedActual` for the way back) it tells the service "reverse": CarPlay's picture, touches and
+controller off for iDrive's camera and PDC, the iPhone not told; "drive" brings CarPlay back above 12 km/h (zukica's
+X1 F48, PR #2). It talks to the CarPlay service only through files (`cp_contract.hpp`) and never waits for
 it.
 
 **Works on the bench** (12 Dec 2026, EntryEvo without Wi-Fi: iDrive came back up steady with the plugin loaded, the
