@@ -89,7 +89,7 @@ int main(void)
     knob_start();
     usleep(300000);
     wfd = wfn();
-    check(*regs == 4 && *sends == 4, "three copies of the controller and one of the audio routing on, CCS35up and the routing table read");
+    check(*regs == 5 && *sends == 4, "three copies of the controller, one of the audio routing, one of the audio stream manager (f3.08) on, CCS35up and the routing table read");
     usleep(2200000);
     check(*sends == 6, "silent CCS35up: the older functions read too");
     {
@@ -115,7 +115,7 @@ int main(void)
     check(has("K 23 1") && has("K 23 0") && has("K 19 1") && has("K 19 0") && has("K 4 1") && has("K 4 0"),
           "push, tilt up, BACK to CarPlay");
     check(nlines == 8, "nothing from the protocol not kept, nothing twice");
-    check(*deregs == 4 && *discs == 1, "four copies given back, one disconnection");
+    check(*deregs == 5 && *discs == 1, "five copies given back, one disconnection");
 
     /* CCS35up (a G controller): answers at once, the older protocol never read */
     nlines = 0;
@@ -139,7 +139,7 @@ int main(void)
     }
     check(has("R 65536 1") && has("K 23 1") && has("K 23 0") && has("K 21 1") && has("K 3 1") && has("K 3 0"),
           "CCS35up: turn, push, tilt left (clock 10), MENU down and up (4 = finger resting: up)");
-    check(*deregs == 4 && *discs == 1, "four copies given back, one disconnection");
+    check(*deregs == 5 && *discs == 1, "five copies given back, one disconnection");
 
     /* CarPlay hidden: nothing to CarPlay; the push held 2 s brings it back, a short push does not */
     nlines = 0;

@@ -264,6 +264,17 @@ int main(void)
     source_tick(31200);
     check(sent[nsent - 1].m.fkt == 0x053 && sent[nsent - 1].d[3] == 0x19 && !source_refused(2),
           "a parameter other than the connection: asked again at the next Siri");
+    /* RequestConnection 0xce5 (StartResultAck [handle][requester u16][connection u16][class], zukica's car 2026-12-11):
+     * ResultAck [handle][requester][1], as the factory CARPLAY; a Get of it, or a short one: error, nothing confirmed */
+    {
+        static const uint8_t rq[7] = {0xa6, 0x01, 0xec, 0x00, 0x03, 0x15, 0x00};
+        static const uint8_t yes[5] = {0xa6, 0x01, 0xec, 0x00, 0x01};
+        b = nsent;
+        in(0x0100, 0x24, 0x70, 0xce5, 0x6, rq, 7, 32000);
+        check(nsent == b + 1 && is(b, 0x0100, 0x24, 0x70, 0xce5, 0xd, yes, 5), "RequestConnection confirmed: ResultAck [a6 01 ec 00 01]");
+        in(0x0100, 0x24, 0x70, 0xce5, 0x6, rq, 6, 32100);
+        check(nsent == b + 2 && sent[b + 1].m.op == 0xf && sent[b + 1].d[0] == 0x03, "a short RequestConnection: error, not confirmed");
+    }
     if (!fails)
         printf("SOURCE TEST OK\n");
     return fails ? 1 : 0;
