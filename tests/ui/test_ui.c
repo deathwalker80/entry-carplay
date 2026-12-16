@@ -23,6 +23,27 @@ void say(const char* fmt, ...)
     putchar('\n');
 }
 void airplay_screen_back(void) { ++g_back; }
+static volatile int g_hidden, g_hides, g_shows;   /* the screen (cp_screen.c): CarPlay's picture hidden or shown */
+int screen_hidden(void) { return g_hidden; }
+void screen_hide(void) { g_hidden = 1; ++g_hides; }
+void screen_show(void) { g_hidden = 0; ++g_shows; }
+
+static int send_line(const char* fifo, const char* l)
+{
+    int fd = open(fifo, O_WRONLY | O_NONBLOCK), ok;
+    if (fd < 0)
+        return 0;
+    ok = write(fd, l, strlen(l)) == (ssize_t)strlen(l);
+    close(fd);
+    return ok;
+}
+
+static void wait_for(volatile int* v, int want)
+{
+    int i;
+    for (i = 0; i < 50 && *v < want; ++i)
+        usleep(20000);
+}
 
 static void read_state(const char* dir, char* out)
 {
@@ -64,6 +85,21 @@ int main(void)
         usleep(20000);
     CHECK(g_back == 2);
     CHECK(!g_stop);
+    /* reverse gear (zukica's car): CarPlay hidden for the camera, back out of reverse; hidden already (the car icon):
+     * left hidden, and "drive" does not bring it back */
+    CHECK(send_line(fifo, "reverse\n"));
+    wait_for(&g_hides, 1);
+    CHECK(g_hides == 1 && g_hidden);
+    CHECK(send_line(fifo, "drive\n"));
+    wait_for(&g_shows, 1);
+    CHECK(g_shows == 1 && !g_hidden);
+    screen_hide();
+    CHECK(send_line(fifo, "reverse\ndrive\nshow\n"));
+    wait_for(&g_back, 3);
+    CHECK(g_back == 3 && g_hides == 2 && g_shows == 1 && g_hidden);
+    CHECK(send_line(fifo, "drive\n"));
+    usleep(200000);
+    CHECK(g_shows == 1);
     /* the menu's "Stop Apple CarPlay": DIR/stopped written, then the session told to end */
     fd = open(fifo, O_WRONLY | O_NONBLOCK);
     CHECK(fd >= 0);
@@ -80,7 +116,7 @@ int main(void)
         CHECK(fgets(b, sizeof(b), f) && !strcmp(b, "menu\n"));
         fclose(f);
     }
-    CHECK(g_back == 2);
+    CHECK(g_back == 3);
     snprintf(fifo, sizeof(fifo), "%s/control", dir);
     ui_stop();
     /* no reader any more: the plugin's open fails at once (ENXIO), it never waits */
