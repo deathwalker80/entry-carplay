@@ -28,7 +28,7 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | works on the bench (12 Dec, under its earlier folder `Plugins/EntryCarPlay`: iDrive back up with the plugin loaded, the row with its icon brings CarPlay back); renamed `EntryCarPlayDW` since, not tried yet; not in a car yet |
 | Siri or a prompt whose own route the car refuses: played under the music's route `0x315` | **not tried yet** (bench or car) |
 | iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
-| CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | **not tried yet** (bench or car); the coding read by the iDrive plugin, its values in its log |
+| CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | Lino's bench (BMW, 6.5" 800x480, 0.1.13): the coding read (`size=1 res=1 ar=22 mini=0 full=0`, `CID_DISP_AR` 1.07), 142x80 mm told to the iPhone, CarPlay on the screen; not in a car yet |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car
@@ -109,7 +109,9 @@ The archive `entry-carplay-VERSION-armhf.tar` holds the files at the paths they 
 - `/opt/entry-carplay/entry-carplay-supervisor`: BusyBox `sh`; waits for an Apple device, keeps the unit's own
   iPhone service (DDPServer) away from it while CarPlay runs (a udev rule in RAM), runs `entry_carplay`, gives the
   iPhone back to the unit when CarPlay ends; three failed starts in a row and the iPhone is left to the unit until it
-  is unplugged; logs in `/tmp/entry-carplay`, the last three sessions kept in `/var/local/data/EntryCarPlay/logs`;
+  is unplugged (unplugged: no iPhone for 3 s in a row, as the unit enumerates a given-back iPhone again in well under a
+  second); the authentication chip, which the unit's own iAP2 may be reading at a plug-in, asked again for up to 5 s;
+  logs in `/tmp/entry-carplay`, the last three sessions kept in `/var/local/data/EntryCarPlay/logs`;
 - `/etc/systemd/system/entry-carplay.service`, wanted by `multi-user.target`.
 
 Data: `/var/local/data/EntryCarPlay` (`oem`: `bmw` or `mini` for the car icon; `screen-coding`: the screen's coding,
