@@ -520,6 +520,45 @@ bool onSpeedChanged(void*, const bmw::BasicString<unsigned short>& value) {
     return true;
 }
 
+// hmi.graphicalContext visibleContext of iDrive's incoming call popup (answer / decline): 510 on oguzkarcan's F20
+// (his #12). While it is on the screen CarPlay steps aside, so the controller answers or declines in iDrive only and
+// the same push does not reach the iPhone; the log lines show this car's values.
+const int kIncomingCallScreen = 510;
+int g_screen = -1000;
+bool g_ringing = false;  // CarPlay told "ring" and not yet "ring-end"
+bool onScreenChanged(void*, const bmw::BasicString<unsigned short>& value) {
+    try {
+        char text[240];
+        narrow(value, text, sizeof(text));
+        const char* p = strstr(text, "\"visibleContext\"");
+        if (!p) {
+            return true;
+        }
+        p += 16;
+        while (*p == ' ' || *p == ':') {
+            ++p;
+        }
+        const int screen = atoi(p);
+        if (screen == g_screen) {
+            return true;
+        }
+        g_screen = screen;
+        alog("CDS hmi.graphicalContext = '%s'", text);
+        if (screen == kIncomingCallScreen && !g_ringing) {
+            g_ringing = true;
+            sendCommand("ring");
+        } else if (screen != kIncomingCallScreen && g_ringing) {
+            g_ringing = false;
+            sendCommand("ring-end");
+        }
+    } catch (abi::__forced_unwind&) {
+        throw;
+    } catch (...) {
+        alog("exception in onScreenChanged");
+    }
+    return true;
+}
+
 bool onBlankVisible(void*, const bmw::Parcel& p) {
     try {
         g_blankVisible = parcelBool(p);
@@ -560,13 +599,19 @@ void statusRun(void*) {
                 alog("CarPlay on the screen in reverse gear: CarPlay hidden for the camera");
                 sendCommand("reverse");
             }
+            // CarPlay came on the screen while iDrive's incoming call popup is up: the popup asked for again
+            if (!strcmp(state, "shown") && g_ringing) {
+                alog("CarPlay on the screen while a call rings: CarPlay hidden for iDrive's popup");
+                sendCommand("ring");
+            }
             // CarPlay came on the screen by itself (the iPhone plugged in): iDrive under it on the blank page
-            if (!strcmp(state, "shown") && !g_blankVisible && !g_holdWanted && !g_reverse) {
+            if (!strcmp(state, "shown") && !g_blankVisible && !g_holdWanted && !g_reverse && !g_ringing) {
                 holdUnderCarPlay(app, "CarPlay on the screen");
             }
             // CarPlay left the screen (its car icon, or the iPhone gone) while iDrive was on the blank page: the menu
-            // (not in reverse: the camera has the screen, and CarPlay comes back by itself)
-            if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible && !g_reverse) {
+            // (not in reverse or while a call rings: the camera or the call popup has the screen, and CarPlay comes back
+            // by itself)
+            if (strcmp(state, "shown") && !strcmp(g_lastState, "shown") && g_blankVisible && !g_reverse && !g_ringing) {
                 openMenu(app);
             }
             snprintf(g_lastState, sizeof(g_lastState), "%s", state);
@@ -624,6 +669,7 @@ bool appOnInit(bmw::PluginApp* self) {
         addStateHandler(self, kBlankState, kHandlerVisible, &onBlankVisible);
         addCdsHandler(self, "driving.gear", &onGearChanged);
         addCdsHandler(self, "driving.speedActual", &onSpeedChanged);
+        addCdsHandler(self, "hmi.graphicalContext", &onScreenChanged);
         g_initTime = monoSeconds();
         bool ok = self->onInit();
         writeBrand();  // here, not in a posted task: iDrive's lookup is per thread
@@ -716,6 +762,8 @@ void destroyApp(void* app) {
             g_copyText = 0;
             g_gear = -1000;
             g_reverse = false;
+            g_screen = -1000;
+            g_ringing = false;
         }
         deletePluginApp(app);
     } catch (abi::__forced_unwind&) {
