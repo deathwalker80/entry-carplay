@@ -51,7 +51,9 @@ the factory program (`src/cp_source_evo.c`):
 
 - it registers as AuxiliaryInput `0x24` instance `0x70` (not when the factory `CARPLAY` runs, on a unit with Wi-Fi);
 - it asks the ConnectionMaster (`0x03.00`) for CarPlay's routes as `CARPLAY` does: `0x315` for the music (on
-  `entertainment`), `0x31A` for the prompts (on `carplay_alt`), `0x319` for Siri (on `tts`);
+  `entertainment`), `0x31A` for the prompts (on `carplay_alt`), `0x319` for Siri (on `tts`); a prompt or Siri whose
+  route the car refuses (as `0x319` in zukica's car) goes to the music's output under `0x315`, asked for it if the
+  music has not;
 - it answers the car's RequestConnection (`0xce5`, ResultAck `[handle][requester][1]`), Allocate, DeAllocate and
   SourceActivity, the channels asked of the unit's audio stream manager (`SUP_AUDIO_STREAM_MGR`, `0xF3.08`, whose
   answers vmostd hands only to a copy of it);
@@ -64,6 +66,16 @@ The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`;
 `--audio-route-test S` tries it with a tone (under `0x315`, then under `0x31A`). While CarPlay is the source, the car
 sends the steering wheel arrows (TrackInformation `0x434`) and the voice button (`0xcd3`) to it: next / previous track
 and Siri. iDrive asks it for the playing track (CurrentAudioFileInfo `0xC9D`), shown on the cluster and the HUD.
+
+### Screen
+
+The picture is as big as the unit's screen (`LayerManagerControl`): 800x480, 1280x480 or 1440x540. On a MINI (brand
+read from the car's coding) it stays inside the round bezel around the screen: 40 px of 1280 left out on each side
+(as oguzkarcan's EntryNav2-CarPlay), the touches and the size told to the iPhone to match. The panel's size in mm comes
+from a table; a measured one in `/var/local/data/EntryCarPlay/screen-mm` ("W H") is passed as `--mm`.
+
+While iDrive's incoming call popup is up (`hmi.graphicalContext` 510, from oguzkarcan's #12) and in reverse gear,
+CarPlay steps aside, so the controller answers or declines the call in iDrive only.
 
 ## What the release installs
 
