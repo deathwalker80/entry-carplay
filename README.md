@@ -41,6 +41,7 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | Steering wheel arrows: next / previous track; voice button: Siri | the arrows work; the voice button not tried |
 | Reverse gear: CarPlay steps aside for the camera / PDC, comes back above 12 km/h | works |
 | Route guidance to `127.0.0.1:42043` (UDP) for a HUD forwarder | works with his forwarder (a separate program) |
+| Track title, artist and album on the cluster and the HUD (CurrentAudioFileInfo `0xC9D`) | works |
 
 ### Sound to the speakers
 
@@ -62,7 +63,7 @@ the factory program (`src/cp_source_evo.c`):
 The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent.
 `--audio-route-test S` tries it with a tone (under `0x315`, then under `0x31A`). While CarPlay is the source, the car
 sends the steering wheel arrows (TrackInformation `0x434`) and the voice button (`0xcd3`) to it: next / previous track
-and Siri.
+and Siri. iDrive asks it for the playing track (CurrentAudioFileInfo `0xC9D`), shown on the cluster and the HUD.
 
 ## What the release installs
 
