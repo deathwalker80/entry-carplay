@@ -3,7 +3,12 @@
 files at the paths they take on the head unit, MD5SUMS of those files, VERSION, the licence and the notices; and its
 .sha256. Fixed dates, owner root, sorted: the same inputs give the same archive. Entry Plus installs from it.
 
-Usage: package_release.py VERSION [OUT_DIR]   (after `make && make check`)
+Usage: package_release.py VERSION [OUT_DIR] [PLUGIN_BUILD_DIR]
+       (after `make && make check`, and hmiapp's build.sh with its output in PLUGIN_BUILD_DIR, default
+       /opt/quantal/work/cp/out: libEntryCarPlayDW.so; the plugin's texts and images are made here with make_db.py)
+
+The iDrive plugin (hmiapp: the "Apple CarPlay" row of the Media menu, PolyForm Noncommercial 1.0.0) goes in
+opt/hmi/data/ro/Plugins/EntryCarPlayDW with its licence; Entry Plus installs it with the rest.
 """
 import hashlib
 import io
@@ -20,19 +25,36 @@ PAYLOAD = [
     ("opt/entry-carplay/entry-carplay-supervisor", "install/entry-carplay-supervisor", 0o755),
     ("etc/systemd/system/entry-carplay.service", "install/entry-carplay.service", 0o644),
 ]
-EXTRAS = [("LICENSE-GPL-3.0.txt", "LICENSE-GPL-3.0.txt"), ("NOTICE.md", "NOTICE.md")]
+PLUGIN = "opt/hmi/data/ro/Plugins/EntryCarPlayDW/"
+EXTRAS = [("LICENSE-GPL-3.0.txt", "LICENSE-GPL-3.0.txt"), ("NOTICE.md", "NOTICE.md"),
+          ("LICENSE-PolyForm-Noncommercial.md", "hmiapp/LICENSE-PolyForm-Noncommercial.md")]
 
 
 def main():
     version = sys.argv[1]
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "dist")
     os.makedirs(out, exist_ok=True)
+    plugin_build = sys.argv[3] if len(sys.argv) > 3 else "/opt/quantal/work/cp/out"
     top = "entry-carplay-" + version
     files = {}
     for path, src, mode in PAYLOAD:
         files[path] = (open(os.path.join(ROOT, src), "rb").read(), mode)
     if files["opt/entry-carplay/entry_carplay"][0][:4] != b"\x7fELF":
         sys.exit("build/arm/entry_carplay is not an ELF program: run make first")
+    # the iDrive plugin: the library as built, its manifest and xml, its texts and images as make_db.py makes them
+    lib = open(os.path.join(plugin_build, "libEntryCarPlayDW.so"), "rb").read()
+    if lib[:4] != b"\x7fELF":
+        sys.exit(plugin_build + "/libEntryCarPlayDW.so is not an ELF library: run hmiapp/build.sh first")
+    files[PLUGIN + "libEntryCarPlayDW.so"] = (lib, 0o755)
+    for name in ("EntryCarPlayDW.manifest", "EntryCarPlayDW.xml"):
+        files[PLUGIN + name] = (open(os.path.join(ROOT, "hmiapp", name), "rb").read(), 0o644)
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as db:
+        subprocess.run([sys.executable, os.path.join(ROOT, "hmiapp", "make_db.py"), os.path.join(ROOT, "hmiapp", "res"), db],
+                       check=True, stdout=subprocess.DEVNULL)
+        for name in ("EntryCarPlayDW_ALL_Texts.zip", "EntryCarPlayDW_ALL_Images.zip"):
+            files[PLUGIN + name] = (open(os.path.join(db, name), "rb").read(), 0o644)
     sums = "".join(hashlib.md5(files[p][0]).hexdigest() + "  " + p + "\n" for p in sorted(files))
     files["MD5SUMS"] = (sums.encode(), 0o644)
     files["VERSION"] = ((version + "\n").encode(), 0o644)
