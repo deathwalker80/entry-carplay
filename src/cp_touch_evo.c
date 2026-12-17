@@ -509,7 +509,8 @@ static int scale(int v, int panel, int screen)
 static int scale_x(int v)
 {
     const int m = g_opt.margin_x > 0 ? g_opt.margin_x : 0;
-    int x = scale(v, g_opt.touch_panel_w, g_opt.width + 2 * m) - m;
+    const int full = g_opt.screen_w > 0 ? g_opt.screen_w : g_opt.width + 2 * m;   /* the whole screen */
+    int x = scale(v, g_opt.touch_panel_w, full) - m;
     if (x < 0)
         x = 0;
     if (x > g_opt.width - 1)

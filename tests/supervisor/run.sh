@@ -35,12 +35,22 @@ set -- \$(cat \$R/copy-result)
 [ "\$1" = ok ] && [ "\$2" = 6 ] || fail "copied: \$(cat \$R/copy-result)"
 [ -f "\$3/kept-session-1.log" ] && [ -f "\$3/session-4.log" ] && [ -f "\$3/supervisor.log" ] || fail "files on the stick"
 grep -q "copy of the logs: ok 6" \$R/supervisor.log || fail "logged"
-screen_mm; [ -z "\$MM" ] || fail "no screen-mm: no --mm"
-echo "142 80" > \$V/screen-mm; screen_mm; [ "\$MM" = "--mm 142 80" ] || fail "screen-mm 142 80: \$MM"
-printf '209 78\n' > \$V/screen-mm; screen_mm; [ "\$MM" = "--mm 209 78" ] || fail "screen-mm with a newline: \$MM"
-for bad in "142" "142 8" "1420 80" "a b" "142 80; reboot" "-1 80" "19 80" "142 401"; do
-    echo "\$bad" > \$V/screen-mm; screen_mm; [ -z "\$MM" ] || fail "screen-mm '\$bad' used: \$MM"
+screen_coding; [ -z "\$CID" ] || fail "no screen-coding: no --cid"
+echo "size=3 res=2 ar=22 mini=1 full=1" > \$V/screen-coding; screen_coding
+[ "\$CID" = "size=3 res=2 ar=22 mini=1 full=1" ] || fail "screen-coding read: \$CID"
+printf 'size=1 res=1 ar=15 mini=0 full=0' > \$V/screen-coding; screen_coding
+[ "\$CID" = "size=1 res=1 ar=15 mini=0 full=0" ] || fail "screen-coding without a newline: \$CID"
+echo "size=0 res=0 ar=0 mini=0 full=0" > \$V/screen-coding; screen_coding
+[ "\$CID" = "size=0 res=0 ar=0 mini=0 full=0" ] || fail "screen-coding, nothing read: \$CID"
+set -- \${CID:+--cid "\$CID"}
+[ \$# = 2 ] && [ "\$1" = --cid ] && [ "\$2" = "size=0 res=0 ar=0 mini=0 full=0" ] || fail "--cid and its line as two arguments: \$#"
+CID=; set -- \${CID:+--cid "\$CID"}; [ \$# = 0 ] || fail "no coding: no --cid"
+for bad in "size=3 res=2 ar=16 mini=1 full=1" "size=5 res=2 ar=22 mini=1 full=1" "size=3 res=2 ar=22 mini=1 full=1; reboot" \
+    "size=3 res=2 ar=22 mini=1" "size=3  res=2 ar=22 mini=1 full=1" "x" ""; do
+    echo "\$bad" > \$V/screen-coding; screen_coding; [ -z "\$CID" ] || fail "screen-coding '\$bad' used: \$CID"
 done
+printf 'size=3 res=2 ar=22 mini=1 full=1\nsize=1 res=1 ar=15 mini=0 full=0\n' > \$V/screen-coding; screen_coding
+[ "\$CID" = "size=3 res=2 ar=22 mini=1 full=1" ] || fail "screen-coding: the first line only: \$CID"
 echo "SUPERVISOR TEST OK"
 EOT
 busybox sh $T/test.sh

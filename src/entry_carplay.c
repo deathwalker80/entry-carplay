@@ -31,7 +31,8 @@
  * 0x10 / 0x11 on each I2C bus, the addresses of the Apple chips), --stop-after acp (only the chip: version and
  * certificate, no signature), --acp-bus N / --acp-addr 0xNN (default i2c-0, 0x10), --width / --height / --mm W H
  * (default 800 x 480, 142 x 85 mm; with --display and none of them, the head unit's screen as LayerManagerControl
- * gives it: 800x480, 1280x480 or 1440x540), --display (the picture on the head unit's screen through the car's own
+ * gives it: 800x480, 1280x480 or 1440x540, its part and mm as the factory's CarPlay from --cid "size=S res=R ar=A
+ * mini=M full=F", the screen's coding as the iDrive plugin read it, cp_panel.c), --display (the picture on the head unit's screen through the car's own
  * decoder, see cp_display_evo.c), --show FILE (a recorded Annex B stream on the screen for --seconds, no iPhone),
  * --udev-hold (while this program runs, the head unit's 99-ipod.rules without its lines that put the iPhone back into
  * configuration 2: a copy bind-mounted over it, RAM only, undone at the end).
@@ -51,6 +52,7 @@
 #include "psa/crypto.h"
 #include "cp.h"
 #include "cp_lockdown.h"
+#include "cp_panel.h"
 #include "cp_usb.h"
 
 struct cp_options g_opt;
@@ -162,7 +164,7 @@ static int usage(void)
                     "[--stop-after acp|usb|iap2|net|airplay|video [--seconds N]] "
                     "[--pcap FILE] [--dump FILE] [--audio-dump DIR] [--no-audio] [--no-mic] [--fps N] [--knob-invert] "
                     "[--state DIR] [--fifo PATH|none] [--input PATH] [--acp-bus N] [--acp-addr 0xNN] "
-                    "[--width W] [--height H] [--mm W H] [--udev-hold] [--touch [--touch-panel W H]] [--knob] [--touch-probe S] [--knob-probe S] [--input-probe S] [--alsa-out PCM] [--alsa-mic PCM] [--audio-level PCM] [--mic-gain N] [--audio-test S] [--oem bmw|mini] [--ui DIR] [--vmost-watch S] [--car-audio] [--audio-route-test S] [--touch-sniff S]\n");
+                    "[--width W] [--height H] [--mm W H] [--cid \"size=S res=R ar=A mini=M full=F\"] [--udev-hold] [--touch [--touch-panel W H]] [--knob] [--touch-probe S] [--knob-probe S] [--input-probe S] [--alsa-out PCM] [--alsa-mic PCM] [--audio-level PCM] [--mic-gain N] [--audio-test S] [--oem bmw|mini] [--ui DIR] [--vmost-watch S] [--car-audio] [--audio-route-test S] [--touch-sniff S]\n");
     return 2;
 }
 
@@ -247,6 +249,7 @@ int main(int argc, char** argv)
     static const char* steps[] = {"", "usb", "iap2", "net", "airplay", "video"};
     int scan = 0, acp_only = 0, hold = 0, probe = 0, size_given = 0, mm_given = 0;
     const char* show = 0;
+    const char* cid = 0;   /* --cid: the screen's coding, as the iDrive plugin read it (cp_panel.h) */
     int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0, sniff_seconds = 0;
     struct iap2_carplay cp;
     struct stream* carkit;
@@ -362,6 +365,19 @@ int main(int argc, char** argv)
             g_opt.height = atoi(v);
             size_given = 1;
             ++i;
+        } else if (!strcmp(a, "--left") && v) {   /* the helper (--show-pipe): the picture's left edge (MINI) */
+            g_opt.margin_x = atoi(v);
+            if (g_opt.margin_x < 0 || g_opt.margin_x > 400)
+                return usage();
+            ++i;
+        } else if (!strcmp(a, "--cid") && v) {
+            struct cid_coding c;
+            if (cid_coding_parse(v, &c)) {
+                fprintf(stderr, "--cid: \"size=S res=R ar=A mini=M full=F\"\n");
+                return 2;
+            }
+            cid = v;
+            ++i;
         } else if (!strcmp(a, "--mm") && v && i + 2 < argc) {
             g_opt.width_mm = atoi(v);
             mm_given = 1;   /* the panel's size, when the table below has it wrong: the picture's size still read */
@@ -449,36 +465,35 @@ int main(int argc, char** argv)
     if (g_opt.display && !size_given) {   /* the stream as big as the unit's screen: 6.5, 8.8 or 10.25 inch */
         unsigned sw, sh;
         if (!display_screen_size(&sw, &sh)) {
-            /* the panels' sizes (8:3 or 5:3): 6.5" 800x480 141x85 mm, 8.8" 1280x480 209x78 mm, 10.25" 1440x540 244x91 mm */
-            static const struct { unsigned w, h; int mw, mh; } panel[] = {
-                {800, 480, 142, 85}, {1280, 480, 209, 78}, {1440, 540, 244, 91}};
-            unsigned k;
-            /* MINI: the round bezel around the screen hides about 40 px of 1280 on each side (oguzkarcan's
-             * EntryNav2-CarPlay): CarPlay's picture inside it, the touches and the size told to the iPhone to match */
-            const int m = g_opt.oem && !strcmp(g_opt.oem, "mini") ? (int)((40 * sw + 640) / 1280) : 0;
-            g_opt.margin_x = m;
-            g_opt.width = (int)sw - 2 * m;
-            g_opt.height = (int)sh;
-            if (!mm_given) {
-                g_opt.width_mm = (int)(sw * 163 / 1000);   /* not one of them: 0.163 mm a pixel, as the 8.8" */
-                g_opt.height_mm = (int)(sh * 163 / 1000);
-                for (k = 0; k < sizeof(panel) / sizeof(panel[0]); ++k)
-                    if (panel[k].w == sw && panel[k].h == sh) {
-                        g_opt.width_mm = panel[k].mw;
-                        g_opt.height_mm = panel[k].mh;
-                    }
-            }
-            g_opt.width_mm = (int)((long)g_opt.width_mm * g_opt.width / (long)sw);   /* the picture's part of it */
-            say("entry_carplay: the head unit's screen is %ux%u%s: CarPlay at %dx%d, %dx%d mm%s", sw, sh,
-                m ? " (MINI)" : "", g_opt.width, g_opt.height, g_opt.width_mm, g_opt.height_mm,
-                m ? ", inside the round bezel" : "");
-            if (m)
-                say("entry_carplay: MINI round bezel: %d px left out on each side", m);
+            /* its part and size in mm as the factory's CarPlay works them out from the coding (cp_panel.c); without
+             * the coding, the panels' table; a MINI inside its round bezel, the touches and the iPhone to match */
+            struct cid_coding c;
+            struct panel_plan p;
+            const int have = cid && !cid_coding_parse(cid, &c);
+            panel_plan_make(have ? &c : 0, g_opt.oem && !strcmp(g_opt.oem, "mini"), sw, sh,
+                            mm_given ? g_opt.width_mm : 0, mm_given ? g_opt.height_mm : 0, &p);
+            g_opt.screen_w = (int)sw;
+            g_opt.margin_x = (int)p.left;
+            g_opt.width = (int)p.width;
+            g_opt.height = (int)p.height;
+            g_opt.width_mm = p.width_mm;
+            g_opt.height_mm = p.height_mm;
+            if (have)
+                say("entry_carplay: the screen's coding: %s (CID_DISP_AR %s)%s", cid,
+                    c.ar == 22 ? "1.07" : c.ar == 15 ? "1.00" : "not read, 1.00 as the factory's",
+                    c.full ? "" : "; CARPLAY_FULLSCREEN not set: CarPlay as wide as the factory's full screen one");
+            say("entry_carplay: the head unit's screen is %ux%u: CarPlay at %dx%d, %dx%d mm, %s%s%s", sw, sh,
+                g_opt.width, g_opt.height, g_opt.width_mm, g_opt.height_mm,
+                p.factory ? "as the factory's CarPlay from the coding" : "from the panels' table",
+                p.note ? ": " : "", p.note ? p.note : "");
+            if (p.left || p.width < sw)
+                say("entry_carplay: MINI round bezel: %u px left out on the left, %u on the right", p.left,
+                    sw - p.left - p.width);
         } else
             say("entry_carplay: the screen's size not read: CarPlay at %dx%d", g_opt.width, g_opt.height);
     }
     if (g_opt.touch_panel_w <= 0 || g_opt.touch_panel_h <= 0) {   /* the panel's pixels: the screen's, unless told */
-        g_opt.touch_panel_w = g_opt.width + 2 * g_opt.margin_x;   /* the whole screen, margins too */
+        g_opt.touch_panel_w = g_opt.screen_w > 0 ? g_opt.screen_w : g_opt.width + 2 * g_opt.margin_x;   /* the whole screen */
         g_opt.touch_panel_h = g_opt.height;
     }
     say("entry_carplay: random numbers (kernel entropy)");

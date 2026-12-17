@@ -20,8 +20,12 @@ fresh; $R ./test_display 90 > out.txt 2>&1
 grep -q "90 pictures sent, 90 given back" out.txt; check $? "90 pictures through the decoder, all buffers given back"
 [ "$(cat /tmp/fakeivi/order)" = "0 4000" ]; check $? "render order restored"
 grep -q "set surface 2126512129 destination region 0 0 800 480" /tmp/fakeivi/calls.log; check $? "the picture on the whole screen"
-fresh; echo "1280 480" > /tmp/fakeivi/size; $R -E MARGIN=40 ./test_display 30 > out.txt 2>&1
-grep -q "set surface 2126512129 destination region 40 0 1200 480" /tmp/fakeivi/calls.log; check $? "MINI 8.8 inch: the picture inside the round bezel, 40 px left out on each side"
+fresh; echo "1280 480" > /tmp/fakeivi/size; $R -E MARGIN=50 -E WIDTH=1180 ./test_display 30 > out.txt 2>&1
+grep -q "set surface 2126512129 destination region 50 0 1180 480" /tmp/fakeivi/calls.log; check $? "MINI 8.8 inch: the picture inside the round bezel, 1180 from 50 (the factory's)"
+fresh; $R -E MARGIN=44 -E WIDTH=711 ./test_display 30 > out.txt 2>&1
+grep -q "set surface 2126512129 destination region 44 0 711 480" /tmp/fakeivi/calls.log; check $? "MINI 6.5 inch: 711 from 44, 45 left out on the right (the factory's)"
+fresh; $R -E MARGIN=44 -E WIDTH=800 ./test_display 10 > out.txt 2>&1
+grep -q "set surface 2126512129 destination region 0 0 800 480" /tmp/fakeivi/calls.log; check $? "a margin with a picture too wide for the screen: the whole screen"
 fresh; $R -E FAKE_NO_EVENTS=1 ./test_display 40 > out.txt 2>&1
 grep -q "40 pictures sent" out.txt; check $? "no buffer events: the picture goes on"
 fresh; echo 0 > /tmp/fakeivi/layervis; ! $R ./test_display 5 > out.txt 2>&1
@@ -59,5 +63,9 @@ fresh; LD_LIBRARY_PATH=$PWD/libn ./test_display_native pipe 60 > out.txt 2>&1
 grep -q "helper process [0-9]* started" out.txt && grep -q "helper: 60 pictures read" out.txt \
     && grep -q "60 pictures sent, 60 given back" out.txt; check $? "session: 60 pictures through the helper process, all given back"
 [ "$(cat /tmp/fakeivi/order)" = "0 4000" ]; check $? "helper: render order restored"
+grep -q "set surface 2126512129 destination region 0 0 800 480" /tmp/fakeivi/calls.log; check $? "helper, BMW: the whole screen"
+fresh; MARGIN=44 WIDTH=711 LD_LIBRARY_PATH=$PWD/libn ./test_display_native pipe 30 > out.txt 2>&1
+grep -q "TEST: helper 711x480 from 44" out.txt && grep -q "set surface 2126512129 destination region 44 0 711 480" /tmp/fakeivi/calls.log
+check $? "helper, MINI 6.5 inch: the left edge passed on, 711 from 44 (the session's way)"
 [ $fail = 0 ] && echo "DISPLAY TEST OK"
 exit $fail

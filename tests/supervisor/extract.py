@@ -4,7 +4,7 @@ import re, sys
 src, out, mounts = sys.argv[1:4]
 text = open(src).read()
 funcs = []
-for name in ("log", "keep_log", "screen_mm", "copy_result", "copy_logs"):
+for name in ("log", "keep_log", "screen_coding", "copy_result", "copy_logs"):
     m = re.search(r"^%s\(\) \{.*?^\}\n" % name, text, re.S | re.M)
     if not m:
         sys.exit("no function " + name)

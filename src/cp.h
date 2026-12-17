@@ -64,7 +64,8 @@ struct cp_options {
     int display;                       /* EntryEvo: the picture on the head unit's screen (cp_display_evo.c) */
     int touch;                         /* EntryEvo: the touchscreen to CarPlay (cp_touch_evo.c) */
     int touch_panel_w, touch_panel_h;  /* the touchscreen's pixels (default: the screen's) */
-    int margin_x;                      /* EntryEvo, MINI: pixels left out on each side under the round bezel */
+    int margin_x;                      /* EntryEvo, MINI: pixels left out on the left under the round bezel */
+    int screen_w;                      /* EntryEvo: the whole screen's width (0: width + 2 * margin_x) */
     int knob;                          /* EntryEvo: the iDrive controller to CarPlay (cp_knob_evo.c) */
     const char* alsa_out;              /* EntryEvo: the ALSA output of the sound (cp_alsa_evo.c), e.g. entertainment */
     const char* alsa_mic;              /* EntryEvo: the ALSA input of the microphone, e.g. mic1 */

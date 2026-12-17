@@ -558,10 +558,11 @@ int display_open(unsigned w, unsigned h)
     snprintf(sw, sizeof(sw), "%u", g_screen_w);
     snprintf(sh, sizeof(sh), "%u", g_screen_h);
     lmc(0, 0, "set", "surface", s, "source", "region", "0", "0", ws, hs);
-    if (g_opt.margin_x > 0 && g_screen_w > 2u * (unsigned)g_opt.margin_x) {   /* MINI: inside the round bezel */
+    if (g_opt.margin_x > 0 && g_opt.width > 0 &&
+        (unsigned)g_opt.margin_x + (unsigned)g_opt.width <= g_screen_w) {   /* MINI: inside the round bezel */
         char mx[16];
         snprintf(mx, sizeof(mx), "%d", g_opt.margin_x);
-        snprintf(sw, sizeof(sw), "%u", g_screen_w - 2u * (unsigned)g_opt.margin_x);
+        snprintf(sw, sizeof(sw), "%d", g_opt.width);
         lmc(0, 0, "set", "surface", s, "destination", "region", mx, "0", sw, sh);
     } else
         lmc(0, 0, "set", "surface", s, "destination", "region", "0", "0", sw, sh);
@@ -815,7 +816,7 @@ static uint32_t get32le_(const unsigned char* p)
 int display_child_open(unsigned w, unsigned h)
 {
     int fds[2];
-    char ws[16], hs[16], exe[512];
+    char ws[16], hs[16], ls[16], exe[512];
     ssize_t en;
     if (g_pipe >= 0)
         return 0;
@@ -827,6 +828,7 @@ int display_child_open(unsigned w, unsigned h)
         return -1;
     snprintf(ws, sizeof(ws), "%u", w);
     snprintf(hs, sizeof(hs), "%u", h);
+    snprintf(ls, sizeof(ls), "%d", g_opt.margin_x > 0 ? g_opt.margin_x : 0);   /* MINI: the picture's left edge */
     g_child = fork();
     if (g_child < 0) {
         close(fds[0]);
@@ -844,7 +846,7 @@ int display_child_open(unsigned w, unsigned h)
         signal(SIGPIPE, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
-        execl(exe, "entry_carplay", "--show-pipe", "--width", ws, "--height", hs, (char*)0);
+        execl(exe, "entry_carplay", "--show-pipe", "--width", ws, "--height", hs, "--left", ls, (char*)0);
         _exit(127);
     }
     close(fds[0]);

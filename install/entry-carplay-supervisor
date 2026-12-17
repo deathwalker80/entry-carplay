@@ -96,14 +96,18 @@ keep_log() {   # the last three sessions on the flash (only the last one with lo
     cp -f "$L" $V/logs/session-1.log 2>/dev/null
 }
 
-# $V/screen-mm "W H": the panel's size measured in mm, when the built-in one is wrong: MM="--mm W H" for two numbers
-# 20-400, else empty; the picture's size is read from the screen all the same
-screen_mm() {
-    MM=
-    set -- $(cat $V/screen-mm 2>/dev/null)
-    case "$1:$2" in
-    [0-9][0-9]:[0-9][0-9] | [0-9][0-9][0-9]:[0-9][0-9] | [0-9][0-9]:[0-9][0-9][0-9] | [0-9][0-9][0-9]:[0-9][0-9][0-9])
-        [ "$1" -ge 20 ] && [ "$1" -le 400 ] && [ "$2" -ge 20 ] && [ "$2" -le 400 ] && MM="--mm $1 $2" ;;
+# $V/screen-coding: the screen's coding as the iDrive plugin read it, one line "size=S res=R ar=A mini=M full=F"
+# (hmiapp, CID_DISPLAY_SIZE, CID_DISPLAY_RES, CID_DISP_AR, a MINI series, CARPLAY_FULLSCREEN): CID set to it, passed as
+# --cid, entry_carplay works out its part of the screen and its mm as the factory's CarPlay does; a line of another
+# shape or none: CID empty, the panels' table
+screen_coding() {
+    CID=
+    c=
+    [ -f $V/screen-coding ] && { read -r c <$V/screen-coding || true; }
+    case "$c" in
+    size=[0-4]\ res=[0-5]\ ar=0\ mini=[01]\ full=[01] | size=[0-4]\ res=[0-5]\ ar=15\ mini=[01]\ full=[01] | \
+        size=[0-4]\ res=[0-5]\ ar=22\ mini=[01]\ full=[01])
+        CID=$c ;;
     esac
     return 0
 }
@@ -218,7 +222,7 @@ while :; do
     fi
     OEM=bmw
     [ "$(cat $V/oem 2>/dev/null)" = mini ] && OEM=mini
-    screen_mm
+    screen_coding
     n=$((n + 1))
     L=$R/session-$n.log
     rm -f $R/session-$((n - 3)).log
@@ -228,7 +232,7 @@ while :; do
     # --car-audio: CarPlay's sound to the car's speakers (its own source 24.70, routes 0x315 / 0x31A), as in zukica's
     # X1 F48 (2026-12-11, PR #1); a route the car refuses leaves the sound as it was
     LD_LIBRARY_PATH=/usr/lib:/usr/local/lib $D/entry_carplay --display --touch --knob --alsa-out entertainment \
-        --alsa-mic mic1 --oem $OEM $MM --state $V/state --ui $R --udev-hold --car-audio >$L 2>&1 &
+        --alsa-mic mic1 --oem $OEM ${CID:+--cid "$CID"} --state $V/state --ui $R --udev-hold --car-audio >$L 2>&1 &
     child=$!
     wait $child
     rc=$?
