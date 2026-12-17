@@ -32,6 +32,8 @@ int main(int argc, char** argv)
         say("TEST: done");
         return 0;
     }
+    if (getenv("MARGIN"))   /* MINI: the picture inside the round bezel */
+        g_opt.margin_x = atoi(getenv("MARGIN"));
     if (argc > 2)   /* test_display 0 FILE SECONDS: --show */
         return display_file(argv[2], 800, 480, atoi(argv[3]));
     if (display_open(800, 480)) { say("TEST: display_open failed"); return 1; }

@@ -96,6 +96,18 @@ keep_log() {   # the last three sessions on the flash (only the last one with lo
     cp -f "$L" $V/logs/session-1.log 2>/dev/null
 }
 
+# $V/screen-mm "W H": the panel's size measured in mm, when the built-in one is wrong: MM="--mm W H" for two numbers
+# 20-400, else empty; the picture's size is read from the screen all the same
+screen_mm() {
+    MM=
+    set -- $(cat $V/screen-mm 2>/dev/null)
+    case "$1:$2" in
+    [0-9][0-9]:[0-9][0-9] | [0-9][0-9][0-9]:[0-9][0-9] | [0-9][0-9]:[0-9][0-9][0-9] | [0-9][0-9][0-9]:[0-9][0-9][0-9])
+        [ "$1" -ge 20 ] && [ "$1" -le 400 ] && [ "$2" -ge 20 ] && [ "$2" -le 400 ] && MM="--mm $1 $2" ;;
+    esac
+    return 0
+}
+
 copy_result() {
     echo "$*" >$R/copy-result.new && mv -f $R/copy-result.new $R/copy-result
     log "copy of the logs: $*"
@@ -206,6 +218,7 @@ while :; do
     fi
     OEM=bmw
     [ "$(cat $V/oem 2>/dev/null)" = mini ] && OEM=mini
+    screen_mm
     n=$((n + 1))
     L=$R/session-$n.log
     rm -f $R/session-$((n - 3)).log
@@ -215,7 +228,7 @@ while :; do
     # --car-audio: CarPlay's sound to the car's speakers (its own source 24.70, routes 0x315 / 0x31A), as in zukica's
     # X1 F48 (2026-12-11, PR #1); a route the car refuses leaves the sound as it was
     LD_LIBRARY_PATH=/usr/lib:/usr/local/lib $D/entry_carplay --display --touch --knob --alsa-out entertainment \
-        --alsa-mic mic1 --oem $OEM --state $V/state --ui $R --udev-hold --car-audio >$L 2>&1 &
+        --alsa-mic mic1 --oem $OEM $MM --state $V/state --ui $R --udev-hold --car-audio >$L 2>&1 &
     child=$!
     wait $child
     rc=$?

@@ -35,6 +35,12 @@ set -- \$(cat \$R/copy-result)
 [ "\$1" = ok ] && [ "\$2" = 6 ] || fail "copied: \$(cat \$R/copy-result)"
 [ -f "\$3/kept-session-1.log" ] && [ -f "\$3/session-4.log" ] && [ -f "\$3/supervisor.log" ] || fail "files on the stick"
 grep -q "copy of the logs: ok 6" \$R/supervisor.log || fail "logged"
+screen_mm; [ -z "\$MM" ] || fail "no screen-mm: no --mm"
+echo "142 80" > \$V/screen-mm; screen_mm; [ "\$MM" = "--mm 142 80" ] || fail "screen-mm 142 80: \$MM"
+printf '209 78\n' > \$V/screen-mm; screen_mm; [ "\$MM" = "--mm 209 78" ] || fail "screen-mm with a newline: \$MM"
+for bad in "142" "142 8" "1420 80" "a b" "142 80; reboot" "-1 80" "19 80" "142 401"; do
+    echo "\$bad" > \$V/screen-mm; screen_mm; [ -z "\$MM" ] || fail "screen-mm '\$bad' used: \$MM"
+done
 echo "SUPERVISOR TEST OK"
 EOT
 busybox sh $T/test.sh

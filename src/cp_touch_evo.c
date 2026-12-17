@@ -504,6 +504,19 @@ static int scale(int v, int panel, int screen)
     return (int)s;
 }
 
+/* x on CarPlay's picture: the panel's x to the screen's (picture and both margins), less the left margin (MINI round
+ * bezel); a touch under a margin goes to the picture's edge */
+static int scale_x(int v)
+{
+    const int m = g_opt.margin_x > 0 ? g_opt.margin_x : 0;
+    int x = scale(v, g_opt.touch_panel_w, g_opt.width + 2 * m) - m;
+    if (x < 0)
+        x = 0;
+    if (x > g_opt.width - 1)
+        x = g_opt.width - 1;
+    return x;
+}
+
 /* the contacts of one message into the two slots, then one report */
 static void apply(const struct touch_contact* c, int n)
 {
@@ -528,7 +541,7 @@ static void apply(const struct touch_contact* c, int n)
             continue;   /* a third finger, or the up of one never seen */
         g_slot[slot].id = c[i].id;
         g_slot[slot].down = c[i].state != 3;
-        g_slot[slot].x = scale(c[i].x, g_opt.touch_panel_w, g_opt.width);
+        g_slot[slot].x = scale_x(c[i].x);
         g_slot[slot].y = scale(c[i].y, g_opt.touch_panel_h, g_opt.height);
     }
     report();
@@ -705,7 +718,7 @@ static void* touch_thread(void* arg)
                 apply(c, got);
             if (msgs <= 5 && got > 0)
                 say("touch: finger %d at %d,%d -> %d,%d on the CarPlay screen", c[0].id, c[0].x, c[0].y,
-                    scale(c[0].x, g_opt.touch_panel_w, g_opt.width), scale(c[0].y, g_opt.touch_panel_h, g_opt.height));
+                    scale_x(c[0].x), scale(c[0].y, g_opt.touch_panel_h, g_opt.height));
         }
     }
     release_all();

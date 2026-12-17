@@ -245,7 +245,7 @@ static int hold_start(void)
 int main(int argc, char** argv)
 {
     static const char* steps[] = {"", "usb", "iap2", "net", "airplay", "video"};
-    int scan = 0, acp_only = 0, hold = 0, probe = 0, size_given = 0;
+    int scan = 0, acp_only = 0, hold = 0, probe = 0, size_given = 0, mm_given = 0;
     const char* show = 0;
     int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0, sniff_seconds = 0;
     struct iap2_carplay cp;
@@ -364,8 +364,8 @@ int main(int argc, char** argv)
             ++i;
         } else if (!strcmp(a, "--mm") && v && i + 2 < argc) {
             g_opt.width_mm = atoi(v);
+            mm_given = 1;   /* the panel's size, when the table below has it wrong: the picture's size still read */
             g_opt.height_mm = atoi(argv[i + 2]);
-            size_given = 1;
             i += 2;
         } else if (!strcmp(a, "--stop-after") && v) {
             unsigned k;
@@ -453,22 +453,32 @@ int main(int argc, char** argv)
             static const struct { unsigned w, h; int mw, mh; } panel[] = {
                 {800, 480, 142, 85}, {1280, 480, 209, 78}, {1440, 540, 244, 91}};
             unsigned k;
-            g_opt.width = (int)sw;
+            /* MINI: the round bezel around the screen hides about 40 px of 1280 on each side (oguzkarcan's
+             * EntryNav2-CarPlay): CarPlay's picture inside it, the touches and the size told to the iPhone to match */
+            const int m = g_opt.oem && !strcmp(g_opt.oem, "mini") ? (int)((40 * sw + 640) / 1280) : 0;
+            g_opt.margin_x = m;
+            g_opt.width = (int)sw - 2 * m;
             g_opt.height = (int)sh;
-            g_opt.width_mm = (int)(sw * 163 / 1000);   /* not one of them: 0.163 mm a pixel, as the 8.8" */
-            g_opt.height_mm = (int)(sh * 163 / 1000);
-            for (k = 0; k < sizeof(panel) / sizeof(panel[0]); ++k)
-                if (panel[k].w == sw && panel[k].h == sh) {
-                    g_opt.width_mm = panel[k].mw;
-                    g_opt.height_mm = panel[k].mh;
-                }
-            say("entry_carplay: the head unit's screen is %ux%u: CarPlay at %dx%d, %dx%d mm", sw, sh, g_opt.width,
-                g_opt.height, g_opt.width_mm, g_opt.height_mm);
+            if (!mm_given) {
+                g_opt.width_mm = (int)(sw * 163 / 1000);   /* not one of them: 0.163 mm a pixel, as the 8.8" */
+                g_opt.height_mm = (int)(sh * 163 / 1000);
+                for (k = 0; k < sizeof(panel) / sizeof(panel[0]); ++k)
+                    if (panel[k].w == sw && panel[k].h == sh) {
+                        g_opt.width_mm = panel[k].mw;
+                        g_opt.height_mm = panel[k].mh;
+                    }
+            }
+            g_opt.width_mm = (int)((long)g_opt.width_mm * g_opt.width / (long)sw);   /* the picture's part of it */
+            say("entry_carplay: the head unit's screen is %ux%u%s: CarPlay at %dx%d, %dx%d mm%s", sw, sh,
+                m ? " (MINI)" : "", g_opt.width, g_opt.height, g_opt.width_mm, g_opt.height_mm,
+                m ? ", inside the round bezel" : "");
+            if (m)
+                say("entry_carplay: MINI round bezel: %d px left out on each side", m);
         } else
             say("entry_carplay: the screen's size not read: CarPlay at %dx%d", g_opt.width, g_opt.height);
     }
     if (g_opt.touch_panel_w <= 0 || g_opt.touch_panel_h <= 0) {   /* the panel's pixels: the screen's, unless told */
-        g_opt.touch_panel_w = g_opt.width;
+        g_opt.touch_panel_w = g_opt.width + 2 * g_opt.margin_x;   /* the whole screen, margins too */
         g_opt.touch_panel_h = g_opt.height;
     }
     say("entry_carplay: random numbers (kernel entropy)");

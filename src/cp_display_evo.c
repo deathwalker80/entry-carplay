@@ -558,7 +558,13 @@ int display_open(unsigned w, unsigned h)
     snprintf(sw, sizeof(sw), "%u", g_screen_w);
     snprintf(sh, sizeof(sh), "%u", g_screen_h);
     lmc(0, 0, "set", "surface", s, "source", "region", "0", "0", ws, hs);
-    lmc(0, 0, "set", "surface", s, "destination", "region", "0", "0", sw, sh);
+    if (g_opt.margin_x > 0 && g_screen_w > 2u * (unsigned)g_opt.margin_x) {   /* MINI: inside the round bezel */
+        char mx[16];
+        snprintf(mx, sizeof(mx), "%d", g_opt.margin_x);
+        snprintf(sw, sizeof(sw), "%u", g_screen_w - 2u * (unsigned)g_opt.margin_x);
+        lmc(0, 0, "set", "surface", s, "destination", "region", mx, "0", sw, sh);
+    } else
+        lmc(0, 0, "set", "surface", s, "destination", "region", "0", "0", sw, sh);
     /* the list is read again right before the change: our surface on top, the others as they were */
     if (render_order(LAYER_ID, ids, MAX_ORDER, &n) || n + 1 > MAX_ORDER) {
         display_close();

@@ -144,6 +144,27 @@ int main(void)
     check(reports >= 3, "touch: CarPlay got the reports");
     check(last_tip == 0 && last_x == 400 && last_y == 240, "touch: 640,240 of 1280x480 is 400,240 of 800x480, then up");
     touch_stop();
+    /* MINI 8.8 inch: CarPlay 1200x480 inside the round bezel, 40 px left out on each side */
+    g_opt.width = 1200; g_opt.margin_x = 40;
+    touch_start();
+    usleep(200000);
+    send_touch(640, 240, 1);
+    usleep(300000);
+    check(last_x == 600 && last_y == 240, "MINI: the screen's middle (640) is the picture's middle (600)");
+    send_touch(40, 240, 2);
+    usleep(200000);
+    check(last_x == 0, "MINI: the bezel's inner edge (40) is the picture's left edge");
+    send_touch(10, 240, 2);
+    usleep(200000);
+    check(last_x == 0, "MINI: a touch under the left margin goes to the picture's edge");
+    send_touch(1279, 240, 2);
+    usleep(200000);
+    check(last_x == 1199, "MINI: a touch under the right margin goes to the picture's right edge");
+    send_touch(1279, 240, 3);
+    usleep(300000);
+    touch_stop();
+    g_opt.width = 800; g_opt.margin_x = 0;
+    hmi_got();
     send_touch(10, 10, 1);
     usleep(200000);
     check(hmi_got() == 1, "touch off: the HMI has its touches again");

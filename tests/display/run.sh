@@ -19,6 +19,9 @@ fresh() { rm -rf /tmp/fakeivi; mkdir -p /tmp/fakeivi; }
 fresh; $R ./test_display 90 > out.txt 2>&1
 grep -q "90 pictures sent, 90 given back" out.txt; check $? "90 pictures through the decoder, all buffers given back"
 [ "$(cat /tmp/fakeivi/order)" = "0 4000" ]; check $? "render order restored"
+grep -q "set surface 2126512129 destination region 0 0 800 480" /tmp/fakeivi/calls.log; check $? "the picture on the whole screen"
+fresh; echo "1280 480" > /tmp/fakeivi/size; $R -E MARGIN=40 ./test_display 30 > out.txt 2>&1
+grep -q "set surface 2126512129 destination region 40 0 1200 480" /tmp/fakeivi/calls.log; check $? "MINI 8.8 inch: the picture inside the round bezel, 40 px left out on each side"
 fresh; $R -E FAKE_NO_EVENTS=1 ./test_display 40 > out.txt 2>&1
 grep -q "40 pictures sent" out.txt; check $? "no buffer events: the picture goes on"
 fresh; echo 0 > /tmp/fakeivi/layervis; ! $R ./test_display 5 > out.txt 2>&1
