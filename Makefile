@@ -6,7 +6,7 @@
 #   make          build/arm/entry_carplay for the head unit (ARMv7 hard float, glibc 2.15 symbols at most)
 #   make check    ELF and glibc symbol versions of the ARM binary
 #   make test     host tests: NCM <-> lwIP, the USB descriptor parsing (no device), the touch, the track title,
-#                 the screen's part and mm (cp_panel.c)
+#                 the screen's part and mm (cp_panel.c), the chip the unit is using too (cp_acp.c)
 
 ZIG      ?= python3 -m ziglang
 TARGET   ?= arm-linux-gnueabihf.2.15
@@ -95,6 +95,10 @@ test:
 	$(HOST_CC) -O1 -g -Wall -Wextra -std=gnu99 -D_GNU_SOURCE $(INC) src/test_panel_host.c src/cp_panel.c -lm \
 	    -o build/host/test_panel_host
 	./build/host/test_panel_host
+	$(HOST_CC) -O1 -g -Wall -Wextra -std=gnu99 -D_GNU_SOURCE $(INC) src/test_acp_host.c src/cp_acp.c -pthread \
+	    -Wl,--wrap=open -Wl,--wrap=close -Wl,--wrap=read -Wl,--wrap=write -Wl,--wrap=ioctl -o build/host/test_acp_host
+	./build/host/test_acp_host busy3
+	./build/host/test_acp_host always
 
 clean:
 	rm -rf build

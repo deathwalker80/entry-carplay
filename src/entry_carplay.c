@@ -504,7 +504,7 @@ int main(int argc, char** argv)
     say("entry_carplay: random numbers ready");
     if (g_opt.stop_after == STOP_USB && !acp_only)
         say("entry_carplay: --stop-after usb: the chip is not needed for this step, not opened");
-    else if (acp_open()) {
+    else if (acp_open_wait(10, 500)) {   /* up to 10 times, 0.5 s apart: the unit's iAP2 may be reading it at a plug-in */
         say("entry_carplay: the authentication chip does not answer");
         return 1;
     }

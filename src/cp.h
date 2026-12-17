@@ -82,6 +82,7 @@ void cp_reached(int step);             /* a --stop-after step is done */
 /* ---- cp_acp.c: the car's Apple authentication chip ---- */
 
 int acp_open(void);
+int acp_open_wait(unsigned tries, unsigned pause_ms);   /* acp_open asked again: the unit may be using the chip */
 int acp_probe(void);   /* --i2c-probe: 0x10 / 0x11 on every bus, read only */
 int acp_cert(const unsigned char** cert, unsigned* n);
 int acp_sign(const unsigned char* challenge, unsigned clen, unsigned char* sig, unsigned* slen);

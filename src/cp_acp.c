@@ -140,6 +140,21 @@ fail:
     return -1;
 }
 
+/* acp_open, asked again up to tries times pause_ms apart: the chip is the unit's too, and at a plug-in its own iAP2 can be
+ * reading it at the same moment (Lino's bench 2026-12-17: writes refused, then a certificate length of 35888) */
+int acp_open_wait(unsigned tries, unsigned pause_ms)
+{
+    unsigned t;
+    for (t = 1; acp_open(); ++t) {
+        if (t >= tries)
+            return -1;
+        say("acp: the chip does not answer (try %u of %u): the unit may be using it, asked again in %u ms", t, tries,
+            pause_ms);
+        usleep(pause_ms * 1000u);
+    }
+    return 0;
+}
+
 int acp_cert(const unsigned char** cert, unsigned* n)
 {
     if (acp_open())

@@ -17,6 +17,7 @@
 #     automatically" unticked) leaves the iPhone to the unit; oem read at each session (the car icon);
 #   - /tmp/entry-carplay/stopped (written by entry_carplay at the menu's "Stop Apple CarPlay"): the iPhone to the unit,
 #     no session until it is unplugged (then the file is taken away) or the menu's "Open Apple CarPlay" takes it away;
+#   - unplugged: no iPhone for 3 s in a row (given back, the unit enumerates it again in well under a second);
 #   - /tmp/entry-carplay/copy-logs (the menu's "Copy logs to USB stick"): the logs copied to the first USB stick mounted
 #     writable under /media, in a folder EntryCarPlay-logs-<date>; the result in /tmp/entry-carplay/copy-result
 #     ("ok N", "nostick" or "error"), for the menu.
@@ -202,16 +203,23 @@ for f in $R/session-*.log; do   # a restart of the service (the test app stops a
     x=${x%.log}
     [ "$x" -gt "$n" ] 2>/dev/null && n=$x
 done
+gone=0
 while :; do
+    # out means out for 3 s in a row: the iPhone given back, the unit has it enumerated again (Lino's bench 2026-12-17:
+    # gone for well under a second), which is not an unplug: the stop of the iDrive menu and the failures count go on
     if ! iphone >/dev/null; then
-        fails=0
-        if [ -f $R/stopped ]; then
-            rm -f $R/stopped
-            log "iPhone out: the stop of the iDrive menu is over"
+        gone=$((gone + 1))
+        if [ $gone -ge 3 ]; then
+            fails=0
+            if [ -f $R/stopped ]; then
+                rm -f $R/stopped
+                log "iPhone out: the stop of the iDrive menu is over"
+            fi
         fi
         sleep 1
         continue
     fi
+    gone=0
     if [ -f $R/stopped ]; then   # stopped from the iDrive menu: until the iPhone is unplugged or "Open" is chosen
         sleep 1
         continue
