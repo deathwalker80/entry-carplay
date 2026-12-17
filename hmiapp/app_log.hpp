@@ -5,7 +5,7 @@
 #ifndef ENTRY_CP_HMIAPP_APP_LOG_HPP
 #define ENTRY_CP_HMIAPP_APP_LOG_HPP
 
-#define ENTRY_CP_APP_VERSION "entrycarplay-app-3"
+#define ENTRY_CP_APP_VERSION "entrycarplay-app-4"
 
 namespace entrycp {
 namespace app {

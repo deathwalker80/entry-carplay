@@ -17,7 +17,10 @@ oguzkarcan's and Jiraiya43's (also shown when CarPlay is left with its car icon)
 
 At its start it reads the brand as iDrive is coded (`cp_coding.hpp`, the variant `va_HMI_BRAND_mini`, as Jiraiya43's
 Android Auto reads it, with the same check of iDrive's variant server before any call) and writes `mini` or `bmw` for
-CarPlay's car icon; not read, the brand chosen at the installation stays. While CarPlay is on the screen it keeps iDrive
+CarPlay's car icon; not read, the brand chosen at the installation stays. With the same server it reads the screen's
+coding the unit's own CarPlay reads (`CID_DISPLAY_SIZE`, `CID_DISPLAY_RES`, `CID_DISP_AR`, the MINI series F54-F57 and
+F60, `CARPLAY_FULLSCREEN`: their variant ids in `cp_coding.hpp`) and writes it to `screen-coding` for the service (its
+part of the screen and its mm as the factory's); not read, the file stays as it was. While CarPlay is on the screen it keeps iDrive
 on a blank page underneath, reached through its menu: the blank page's event from any other iDrive screen does nothing
 (bench, 15 Dec 2026), so the menu is opened first and the blank page asked once the menu has the focus. In reverse gear (CDS
 `driving.gear` 2, `driving.speedActual` for the way back) it tells the service "reverse": CarPlay's picture, touches and
@@ -28,7 +31,7 @@ it.
 **Works on the bench** (12 Dec 2026, EntryEvo without Wi-Fi: iDrive came back up steady with the plugin loaded, the
 row shows the CarPlay icon and brings CarPlay back; Android Auto's row still there), under its earlier name and folder
 `EntryCarPlay`; renamed since, the renamed one not tried yet, nor a car. The menu above (Stop, Keep logs, Copy logs,
-the brand read from iDrive) is not tried on the bench yet. Its name,
+the brand and the screen's coding read from iDrive) is not tried on the bench yet. Its name,
 folder and ids are apart from Jiraiya43's and the other EntryNav2 plugins on GitHub (oguzkarcan's EntryNav2-CarPlay
 uses `Plugins/EntryCarPlay`, so this one is `EntryCarPlayDW`): connector 212 (`EntryCarPlayDW.manifest`), entry button
 32754, images 59001-59003, in the Media menu after focus 2270 as Android Auto's row.

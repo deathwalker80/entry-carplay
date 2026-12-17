@@ -14,6 +14,9 @@
 //     request the supervisor carries out), and the state (or the copy's result for a while);
 //   - at its start, the brand as iDrive is coded (cp_coding.hpp, as Jiraiya43's Android Auto reads it): "mini" or "bmw"
 //     in the service's oem file, for CarPlay's car icon; not read, the file is left as the installation wrote it;
+//   - at its start, the screen's coding as iDrive has it (cp_coding.hpp: CID_DISPLAY_SIZE, CID_DISPLAY_RES, CID_DISP_AR,
+//     a MINI series, CARPLAY_FULLSCREEN) in the service's screen-coding file: CarPlay's part of the screen and its mm
+//     as the factory's CarPlay works them out; not read, the file is left as it is;
 //   - while CarPlay is on the screen, iDrive is kept on the blank page (13), so that the controller, which the head
 //     unit also gets, moves nothing under the picture; when CarPlay leaves the screen (its car icon), the menu again.
 // Everything with the service goes through files (cp_contract.hpp), opened without waiting: iDrive's thread never
@@ -217,6 +220,31 @@ void writeBrand() {
     }
     alog("brand: %s as iDrive is coded (oem file %s%s)", mini ? "MINI" : "BMW", b[0] ? b : "missing",
          strcmp(b, want) ? ", rewritten" : "");
+}
+
+// The screen's coding as iDrive has it, to the file the service reads at each session (CarPlay's part of the screen and
+// its mm, as the factory's CarPlay). Not read: the file left as it is.
+void writeScreenCoding() {
+    char want[64];
+    if (!idriveScreenCoding(want, sizeof(want))) {
+        alog("screen coding: not read, the screen-coding file left as it is");
+        return;
+    }
+    char b[64] = "";
+    int fd = open(contract::kScreenCoding, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        ssize_t n = read(fd, b, sizeof(b) - 1);
+        b[n > 0 ? n : 0] = '\0';
+        close(fd);
+    }
+    b[strcspn(b, "\r\n")] = '\0';
+    const bool same = !strcmp(b, want);
+    if (!same) {
+        char line[72];
+        snprintf(line, sizeof(line), "%s\n", want);
+        writeSetting(contract::kScreenCoding, line);
+    }
+    alog("screen coding: %s (file %s%s)", want, b[0] ? b : "missing", same ? "" : ", rewritten");
 }
 
 // The menu's rows as they are now.
@@ -673,6 +701,7 @@ bool appOnInit(bmw::PluginApp* self) {
         g_initTime = monoSeconds();
         bool ok = self->onInit();
         writeBrand();  // here, not in a posted task: iDrive's lookup is per thread
+        writeScreenCoding();
         g_runApp = self;
         makeRunnable(g_statusRunnable, &statusRun);
         postRunnable(self, g_statusRunnable, 2000);

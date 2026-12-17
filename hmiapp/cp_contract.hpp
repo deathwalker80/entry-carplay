@@ -16,6 +16,9 @@ const char* const kAppDisable = "/var/local/data/EntryCarPlay/app.disable";  // 
 const char* const kAppGuard = "/var/local/data/EntryCarPlay/app-guard";      // crash guard (guard_file.hpp)
 const char* const kOff = "/var/local/data/EntryCarPlay/off";  // present: CarPlay does not start with the iPhone
 const char* const kOem = "/var/local/data/EntryCarPlay/oem";  // "bmw" or "mini": CarPlay's car icon
+// "size=S res=R ar=A mini=M full=F": the screen's coding as iDrive has it (cp_coding.hpp); the service passes it to
+// entry_carplay (--cid), which works out CarPlay's part of the screen and its mm as the factory's CarPlay does
+const char* const kScreenCoding = "/var/local/data/EntryCarPlay/screen-coding";
 const char* const kLogsOne = "/var/local/data/EntryCarPlay/logs-one";  // present: only the last session's log kept
 // present: wireless CarPlay instead of the USB cable (the menu's "USB cable instead of wireless" unticked); read by a
 // CarPlay with wireless only
