@@ -553,8 +553,15 @@ void statusRun(void*) {
         readState(state, sizeof(state));
         if (strcmp(state, g_lastState)) {
             alog("CarPlay: %s -> %s", g_lastState[0] ? g_lastState : "-", state);
+            // CarPlay came on the screen with the reverse gear already in (the iPhone plugged in, or the session
+            // started, in R): the gear's change was before, so the camera is asked for here
+            if (!strcmp(state, "shown") && g_gear == kReverseGear && !g_reverse) {
+                g_reverse = true;
+                alog("CarPlay on the screen in reverse gear: CarPlay hidden for the camera");
+                sendCommand("reverse");
+            }
             // CarPlay came on the screen by itself (the iPhone plugged in): iDrive under it on the blank page
-            if (!strcmp(state, "shown") && !g_blankVisible && !g_holdWanted) {
+            if (!strcmp(state, "shown") && !g_blankVisible && !g_holdWanted && !g_reverse) {
                 holdUnderCarPlay(app, "CarPlay on the screen");
             }
             // CarPlay left the screen (its car icon, or the iPhone gone) while iDrive was on the blank page: the menu
