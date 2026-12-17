@@ -5,27 +5,30 @@ authentication chip, **without the factory CarPlay, without FSC and without Wi-F
 `nbt_carplay` by Valentin Radu (wired CarPlay on the original NBT, see [NOTICE.md](NOTICE.md)) from QNX to the
 EntryEvo's Linux.
 
-Installed with [Entry Plus](https://github.com/deathwalker80/entry-plus) (Windows, over the ENET cable), alone or
-together with Jiraiya43's [EntryNav2 Android Auto](https://github.com/Jiraiya43/EntryNav2-Android-Auto): Entry Plus
-downloads the release archives of this repository.
+Installed with [Entry Plus](https://github.com/deathwalker80/entry-plus) 1.0.5 or later (Windows, over the ENET
+cable), alone or together with Jiraiya43's [EntryNav2 Android Auto](https://github.com/Jiraiya43/EntryNav2-Android-Auto):
+Entry Plus downloads the release archives of this repository (from 0.1.15, with the Media menu row). Beta: on units
+without Wi-Fi only.
 
 ## Status
 
-**Experimental.** Used in one car (below, by zukica) and tried on a bench EntryEvo (software `202402191339`, 800x480 touchscreen, iDrive
+**Beta.** Used in one car (below, by zukica) and tried on a bench EntryEvo (software `202402191339`, 800x480 touchscreen, iDrive
 controller, no Wi-Fi), with an iPhone over the USB cable:
 
 | | Bench result |
 |---|---|
 | Pairing, iAP2 with the unit's Apple chip (i2c-0, 0x10), CarPlay session | works |
 | CarPlay's picture on the unit's screen | works |
-| Touchscreen | works, but only from about 2 minutes after the unit's start: before that the touchscreen sends nothing (bench, 12 Dec: 0 touches up to 114 s, then touches at 133 s); the cause is not found yet. The touches go to CarPlay only while it is on screen |
+| Touchscreen | works, but only from about 2 minutes after the unit's start: before that the touchscreen sends nothing (bench, 12 Dec: 0 touches up to 114 s, then touches at 133 s): a fault of the bench's own hardware, not of this software. The touches go to CarPlay only while it is on screen |
 | iDrive controller (turn, push, MENU) | works |
 | Car icon in CarPlay (BMW or MINI): back to iDrive; controller held 2 s: back to CarPlay | works; the return after the iPhone ended the picture (bench, 0.0.17) fixed, not tried yet |
 | iPhone given back to the unit at the end (its own music over USB works again, no cable unplugged) | works |
-| **Sound to the speakers** | not tried on the bench yet; works in zukica's car (below). The service starts `entry_carplay` with `--car-audio` |
+| **Sound to the speakers** | works: on the bench (17 Dec, 0.1.11 and 0.1.13: the car gives the music's route `0x315`, the music heard from the speakers) and in zukica's car (below). The service starts `entry_carplay` with `--car-audio` |
 | Microphone (Siri, calls) | not tried (the bench has no microphone) |
 | The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | works |
-| The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | works on the bench (12 Dec, under its earlier folder `Plugins/EntryCarPlay`: iDrive back up with the plugin loaded, the row with its icon brings CarPlay back); renamed `EntryCarPlayDW` since, not tried yet; not in a car yet |
+| The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`, `Plugins/EntryCarPlayDW`) | works on the bench (17 Dec, 0.1.11 and 0.1.13: iDrive back up with the plugin loaded, the rows Apple CarPlay and Android Auto with their icons, "Open Apple CarPlay" brings CarPlay back); the colour icons of 0.1.15 not tried yet; not in a car yet |
+| Media > Apple CarPlay > Stop | on the bench (0.1.11) CarPlay stopped but came back by itself: the unit enumerates the given-back iPhone again for well under a second, taken for an unplug; fixed in 0.1.14 (unplugged: 3 s without the iPhone), not tried yet |
+| The iPhone plugged in again | on the bench (0.1.13) one start failed: the unit's own iAP2 was reading the Apple chip at the same moment (writes refused, a certificate length of 35888); the next start worked. From 0.1.14 the chip is asked again for up to 5 s, not tried yet |
 | Siri or a prompt whose own route the car refuses: played under the music's route `0x315` | **not tried yet** (bench or car) |
 | iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
 | CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | Lino's bench (BMW, 6.5" 800x480, 0.1.13): the coding read (`size=1 res=1 ar=22 mini=0 full=0`, `CID_DISP_AR` 1.07), 142x80 mm told to the iPhone, CarPlay on the screen; not in a car yet |
@@ -112,7 +115,9 @@ The archive `entry-carplay-VERSION-armhf.tar` holds the files at the paths they 
   is unplugged (unplugged: no iPhone for 3 s in a row, as the unit enumerates a given-back iPhone again in well under a
   second); the authentication chip, which the unit's own iAP2 may be reading at a plug-in, asked again for up to 5 s;
   logs in `/tmp/entry-carplay`, the last three sessions kept in `/var/local/data/EntryCarPlay/logs`;
-- `/etc/systemd/system/entry-carplay.service`, wanted by `multi-user.target`.
+- `/etc/systemd/system/entry-carplay.service`, wanted by `multi-user.target`;
+- `/opt/hmi/data/ro/Plugins/EntryCarPlayDW/`: the iDrive plugin of the Media menu's "Apple CarPlay" row (`hmiapp`,
+  PolyForm Noncommercial 1.0.0, its licence in the archive as `LICENSE-PolyForm-Noncommercial.md`).
 
 Data: `/var/local/data/EntryCarPlay` (`oem`: `bmw` or `mini` for the car icon; `screen-coding`: the screen's coding,
 from the iDrive plugin; `state`: the pairing). `/` is made
@@ -156,7 +161,8 @@ pip install ziglang          # zig (cross compiler for arm-linux-gnueabihf, glib
 make deps                    # lwIP, Monocypher, Mbed TLS at fixed versions
 make && make check           # build/arm/entry_carplay
 make test                    # host tests
-python3 tools/package_release.py VERSION   # dist/entry-carplay-VERSION-armhf.tar and its .sha256
+(cd hmiapp && sh build.sh SDK OUT)         # the iDrive plugin (see hmiapp/README.md)
+python3 tools/package_release.py VERSION dist OUT   # dist/entry-carplay-VERSION-armhf.tar and its .sha256
 ```
 
 ## License
