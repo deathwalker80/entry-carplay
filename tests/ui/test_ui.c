@@ -100,6 +100,25 @@ int main(void)
     CHECK(send_line(fifo, "drive\n"));
     usleep(200000);
     CHECK(g_shows == 1);
+    /* the incoming call popup (oguzkarcan's #12): hidden while it rings, back after; reverse and ringing together:
+     * back only when both are over */
+    g_hidden = 0;
+    CHECK(send_line(fifo, "ring\n"));
+    wait_for(&g_hides, 3);
+    CHECK(g_hides == 3 && g_hidden);
+    CHECK(send_line(fifo, "ring-end\n"));
+    wait_for(&g_shows, 2);
+    CHECK(g_shows == 2 && !g_hidden);
+    CHECK(send_line(fifo, "reverse\nring\n"));
+    wait_for(&g_hides, 4);
+    usleep(100000);
+    CHECK(g_hides == 4 && g_hidden);
+    CHECK(send_line(fifo, "drive\n"));
+    usleep(200000);
+    CHECK(g_shows == 2 && g_hidden);
+    CHECK(send_line(fifo, "ring-end\n"));
+    wait_for(&g_shows, 3);
+    CHECK(g_shows == 3 && !g_hidden);
     /* the menu's "Stop Apple CarPlay": DIR/stopped written, then the session told to end */
     fd = open(fifo, O_WRONLY | O_NONBLOCK);
     CHECK(fd >= 0);

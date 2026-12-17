@@ -11,7 +11,10 @@
  *                supervisor gives the iPhone back to the unit and starts no session while DIR/stopped is there (it takes
  *                it away when the iPhone is unplugged; the plugin takes it away for "Open Apple CarPlay");
  *                "reverse" (driving.gear R) CarPlay's picture, touches and controller off for iDrive's camera / PDC, the
- *                iPhone not told (its sound and stream go on); "drive" (out of R) CarPlay back, if reverse hid it
+ *                iPhone not told (its sound and stream go on); "drive" (out of R) CarPlay back, if reverse hid it;
+ *                "ring" (iDrive's incoming call popup on the screen) the same for the popup, so the controller answers
+ *                or declines in iDrive only (oguzkarcan's #12); "ring-end" CarPlay back, if the ringing hid it.
+ *                CarPlay comes back once neither reverse nor the ringing holds it
  * Nothing here waits for the plugin; the plugin never waits for this program.
  */
 #include "cp.h"
@@ -32,7 +35,37 @@ static volatile int g_run;
 static pthread_t g_thread;
 static int g_thread_on;
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
-static int g_reverse_hid;   /* reverse took CarPlay off the screen: "drive" brings it back */
+/* what took CarPlay off the screen and brings it back (reverse, ringing): CarPlay back once none holds it */
+enum { HID_REVERSE = 1, HID_RING = 2 };
+static int g_hid;
+
+static void hold_off(int why, const char* what)
+{
+    if (!screen_hidden()) {
+        g_hid |= why;
+        say("ui: %s: CarPlay hidden", what);
+        screen_hide();
+    } else if (g_hid) {
+        g_hid |= why;   /* hidden for the other one: this one holds it too */
+        say("ui: %s: CarPlay already hidden for the other one, held for this too", what);
+    } else
+        say("ui: %s: CarPlay already hidden", what);
+}
+
+static void hold_end(int why, const char* what)
+{
+    if (!(g_hid & why)) {
+        say("ui: %s: CarPlay stays as it is", what);
+        return;
+    }
+    g_hid &= ~why;
+    if (g_hid)
+        say("ui: %s: CarPlay still held by the other one", what);
+    else {
+        say("ui: %s: CarPlay shown again", what);
+        screen_show();
+    }
+}
 
 void ui_state(const char* word)
 {
@@ -86,6 +119,7 @@ static void* control_thread(void* arg)
             *nl = 0;
             if (!strcmp(line, "show")) {
                 say("ui: the iDrive menu asks for CarPlay");
+                g_hid = 0;   /* asked for by the driver: no longer held for reverse or the ringing */
                 airplay_screen_back();
             } else if (!strcmp(line, "stop")) {
                 char path[160];
@@ -99,15 +133,13 @@ static void* control_thread(void* arg)
                 say("ui: the iDrive menu stops CarPlay (%s %s): the session ends", path, f ? "written" : "NOT written");
                 g_stop = 1;
             } else if (!strcmp(line, "reverse")) {
-                g_reverse_hid = !screen_hidden();
-                say("ui: reverse gear: %s", g_reverse_hid ? "CarPlay hidden for the camera" : "CarPlay already hidden");
-                if (g_reverse_hid)
-                    screen_hide();
+                hold_off(HID_REVERSE, "reverse gear");
             } else if (!strcmp(line, "drive")) {
-                say("ui: out of reverse: %s", g_reverse_hid ? "CarPlay shown again" : "CarPlay stays as it is");
-                if (g_reverse_hid)
-                    screen_show();
-                g_reverse_hid = 0;
+                hold_end(HID_REVERSE, "out of reverse");
+            } else if (!strcmp(line, "ring")) {
+                hold_off(HID_RING, "incoming call (iDrive's popup)");
+            } else if (!strcmp(line, "ring-end")) {
+                hold_end(HID_RING, "incoming call popup closed");
             } else if (line[0])
                 say("ui: unknown command ignored");
             have -= (size_t)(nl + 1 - line);
