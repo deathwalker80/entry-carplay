@@ -26,6 +26,10 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | Microphone (Siri, calls) | not tried (the bench has no microphone) |
 | The installed service (starts CarPlay when the iPhone is plugged in, after every start of the unit) | works |
 | The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | works on the bench (12 Dec, under its earlier folder `Plugins/EntryCarPlay`: iDrive back up with the plugin loaded, the row with its icon brings CarPlay back); renamed `EntryCarPlayDW` since, not tried yet; not in a car yet |
+| Siri or a prompt whose own route the car refuses: played under the music's route `0x315` | **not tried yet** (bench or car) |
+| iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
+| MINI: the picture inside the round bezel (40 px of 1280 left out on each side) | **not tried yet** (no MINI EntryEvo here); the 40 px are oguzkarcan's |
+| The panel's size in mm from `/var/local/data/EntryCarPlay/screen-mm` | **not tried yet**; the 800x480 panel's size is not measured yet |
 
 ### In a car
 
