@@ -21,7 +21,7 @@ void cp_reached(int step) { (void)step; }
 
 /* the car, faked: every route granted 300 ms after it is wanted, the prompts' never when deny_prompts (refused at once
  * as well when refuse_prompts: the connection not in the car) */
-static int deny_prompts, refuse_prompts, starts, stops;
+static int deny_prompts, refuse_prompts, refuse_siri, starts, stops;
 static volatile long long want_at[3];
 static int wants[3];
 int car_audio_start(void) { ++starts; return 0; }
@@ -36,7 +36,7 @@ void source_want(int w, int on)
 static volatile int taken0, told;
 int source_held(int w) { return want_at[w] && ms_now() - want_at[w] > 300 && !(w == 1 && deny_prompts) && !(w == 0 && taken0); }
 int source_taken(int w) { return w == 0 && taken0 && want_at[0]; }
-int source_refused(int w) { return w == 1 && refuse_prompts && want_at[1]; }
+int source_refused(int w) { return (w == 1 && refuse_prompts && want_at[1]) || (w == 2 && refuse_siri && want_at[2]); }
 void airplay_audio_taken(void) { ++told; }
 
 struct fake_out { char name[32]; unsigned long long frames, crossings, loud; int peak; unsigned rate, ch, opens; };
@@ -96,7 +96,32 @@ static void send_tone(unsigned short port, unsigned rate, unsigned ch, double hz
     close(s);
 }
 
-int main(void)
+/* Siri's route 0x319 refused (zukica's X1 F48), no music played yet in the session: Siri into the music's output,
+ * 0x315 asked for it, its start kept while 0x315 is granted */
+static int siri_refused(void)
+{
+    unsigned short dp, cp;
+    struct fake_out* e;
+    double hz;
+    refuse_siri = 1;
+    check(audio_stream_open(100, "speechRecognition", 1ull << 4, 3, KEY, &dp, &cp) == 0, "Siri stream (16 kHz mono) open, no music before");
+    send_tone(dp, 16000, 1, 440, 0.5, 1.5);
+    usleep(500000);
+    e = out("entertainment");
+    hz = e && e->loud ? e->crossings / 2.0 / (e->loud / 44100.0) : 0;
+    printf("      entertainment: %llu frames (%llu with sound), peak %d, %.1f Hz\n", e ? e->frames : 0, e ? e->loud : 0,
+           e ? e->peak : 0, hz);
+    check(wants[2] == 1 && wants[0] == 1, "Siri: 0x319 asked, refused; 0x315 asked for it");
+    check(!out("tts"), "nothing on tts (its route refused)");
+    check(e && e->loud > 44100 * 1.3 && e->peak > 16000 && e->peak < 16500 && hz > 435 && hz < 445,
+          "Siri on the music's output at its level, its start kept while 0x315 was granted (1.5 s sent, over 1.3 s heard)");
+    audio_stream_close(100);
+    audio_stop();
+    printf(fails ? "AUDIO SIRI TEST FAILED\n" : "AUDIO SIRI TEST OK\n");
+    return fails ? 1 : 0;
+}
+
+int main(int argc, char** argv)
 {
     void* lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_GLOBAL);
     unsigned short dp, cp;
@@ -110,6 +135,8 @@ int main(void)
     g_opt.alsa_out = "entertainment";
     g_opt.car_audio = 1;
     check(audio_start() == 0 && starts == 1, "audio on with the car's routing");
+    if (argc > 1 && !strcmp(argv[1], "siri"))
+        return siri_refused();
 
     /* the music: 48 kHz stereo, 3 s of 1 kHz at -6 dBFS */
     check(audio_stream_open(100, "media", 1ull << 15, 1, KEY, &dp, &cp) == 0, "music stream (48 kHz stereo) open");

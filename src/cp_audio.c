@@ -599,12 +599,16 @@ static void alsa_pump(void)
          * 2 s of silence (the driver pressed play in CarPlay) */
         static int wanted, told, said_refused;
         const int sounds = g_q[Q_MEDIA].last_loud && now - g_q[Q_MEDIA].last_loud < 300;
-        if (!wanted && sounds) {
+        /* a prompt or Siri whose own route the car refused or did not grant goes into the music's output: it asks
+         * 0x315 too (Siri's 0x319 refused in zukica's X1 F48: with no music before, Siri was not heard) */
+        const int fallback = (!g_own[Q_PROMPT] && g_q[Q_PROMPT].last_loud && now - g_q[Q_PROMPT].last_loud < 300)
+                             || (!g_own[Q_SPEECH] && g_q[Q_SPEECH].last_loud && now - g_q[Q_SPEECH].last_loud < 300);
+        if (!wanted && (sounds || fallback)) {
             wanted = 1;
             told = 0;
             said_refused = 0;
             source_want(0, 1);
-            say("audio: the music sounds: the car's route asked (0x315)");
+            say("audio: %s: the car's route asked (0x315)", sounds ? "the music sounds" : "a prompt or Siri without its own route");
         }
         if (wanted && !said_refused && source_refused(0)) {
             said_refused = 1;
@@ -621,10 +625,12 @@ static void alsa_pump(void)
             }
         }
         if (!source_held(0)) {   /* not on the speakers: nothing written, the music not kept to be played late */
+            /* a prompt or Siri waiting for 0x315 just asked (granted in about a second): kept, not cut at its start */
+            const int asking = wanted && !source_refused(0) && !source_taken(0);
             q_trim(&g_q[Q_MEDIA], g_q[Q_MEDIA].reserve);
-            if (!g_own[Q_PROMPT])
+            if (!g_own[Q_PROMPT] && !asking)
                 q_trim(&g_q[Q_PROMPT], 0);
-            if (!g_own[Q_SPEECH])
+            if (!g_own[Q_SPEECH] && !asking)
                 q_trim(&g_q[Q_SPEECH], 0);
             pending = 0;
         }

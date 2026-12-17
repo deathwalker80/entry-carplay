@@ -11,3 +11,4 @@ cc -O1 -g -Wall -Wextra -std=gnu99 -D_GNU_SOURCE -Isrc -Ideps/monocypher/src -Id
     src/cp_net_posix.c src/cp_bplist.c deps/monocypher/src/monocypher.c deps/monocypher/src/optional/monocypher-ed25519.c \
     build/host/tls/library/libmbedcrypto.a -pthread -ldl -lm -o build/host/audio/test_audio_car
 LD_LIBRARY_PATH=build/host/audio ./build/host/audio/test_audio_car
+LD_LIBRARY_PATH=build/host/audio ./build/host/audio/test_audio_car siri
