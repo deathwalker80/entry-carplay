@@ -28,8 +28,8 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | The control files for the iDrive menu (`--ui`), the "Apple CarPlay" row in iDrive's Media menu (`hmiapp/`) | works on the bench (12 Dec, under its earlier folder `Plugins/EntryCarPlay`: iDrive back up with the plugin loaded, the row with its icon brings CarPlay back); renamed `EntryCarPlayDW` since, not tried yet; not in a car yet |
 | Siri or a prompt whose own route the car refuses: played under the music's route `0x315` | **not tried yet** (bench or car) |
 | iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
-| MINI: the picture inside the round bezel (40 px of 1280 left out on each side) | **not tried yet** (no MINI EntryEvo here); the 40 px are oguzkarcan's |
-| The panel's size in mm from `/var/local/data/EntryCarPlay/screen-mm` | **not tried yet**; the 800x480 panel's size is not measured yet |
+| CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | **not tried yet** (bench or car); the coding read by the iDrive plugin, its values in its log |
+| MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car
 
@@ -73,10 +73,29 @@ and Siri. iDrive asks it for the playing track (CurrentAudioFileInfo `0xC9D`), s
 
 ### Screen
 
-The picture is as big as the unit's screen (`LayerManagerControl`): 800x480, 1280x480 or 1440x540. On a MINI (brand
-read from the car's coding) it stays inside the round bezel around the screen: 40 px of 1280 left out on each side
-(as oguzkarcan's EntryNav2-CarPlay), the touches and the size told to the iPhone to match. The panel's size in mm comes
-from a table; a measured one in `/var/local/data/EntryCarPlay/screen-mm` ("W H") is passed as `--mm`.
+The picture is as big as the unit's screen (`LayerManagerControl`): 800x480, 1280x480 or 1440x540. Its part of the
+screen and its size in mm are worked out as the unit's own CarPlay program (`CARPLAY`, software `202402191339`) does,
+from the car's coding (`src/cp_panel.c`):
+
+- `3005 DISPLAY_PIP_CONFIG`: `CID_DISPLAY_SIZE` (6.5 counted as 6.45 inch, 8.8, 10.25), `CID_DISPLAY_RES` and
+  `CID_DISP_AR`, the pixels' width to height (`ratio_1_00` or `ratio_1_07`);
+- the panel: diagonal D in mm, r = ratio x width / height in pixels, height = sqrt(D^2 / (1 + r^2)),
+  width = sqrt(D^2 - height^2);
+- `3004 BAUREIHE` F54, F55, F56, F57 or F60 (the MINIs): the picture inside the round bezel, as the factory's: 711 of
+  800 px (44 left out on the left, 45 on the right), 1180 of 1280 (50 on each side); the touches and the size told to
+  the iPhone to match;
+- `3000 CARPLAY_FULLSCREEN` not set: the factory's picture is narrower (800 of 1280, MINI 750); here CarPlay is always
+  as wide as the factory's full screen one.
+
+| Screen | `CID_DISP_AR` | BMW | MINI |
+|---|---|---|---|
+| 6.5" 800x480 | 1.00 / 1.07 | 140x84 / 142x80 mm | 711 px: 124x84 / 126x80 mm |
+| 8.8" 1280x480 | 1.00 / 1.07 | 209x78 / 210x73 mm | 1180 px: 192x78 / 194x73 mm |
+| 10.25" 1440x540 | 1.00 / 1.07 | 243x91 / 245x86 mm | (none) |
+
+The iDrive plugin reads these values from iDrive's variant server (the same table of coding features as the brand,
+`hmiapp/cp_coding.hpp`) into `/var/local/data/EntryCarPlay/screen-coding`; the service passes it as `--cid`. Without
+it, the panels' table (142x85, 209x78, 244x91 mm) and, with the brand MINI, the factory's MINI picture.
 
 While iDrive's incoming call popup is up (`hmi.graphicalContext` 510, from oguzkarcan's #12) and in reverse gear,
 CarPlay steps aside, so the controller answers or declines the call in iDrive only.
@@ -93,7 +112,8 @@ The archive `entry-carplay-VERSION-armhf.tar` holds the files at the paths they 
   is unplugged; logs in `/tmp/entry-carplay`, the last three sessions kept in `/var/local/data/EntryCarPlay/logs`;
 - `/etc/systemd/system/entry-carplay.service`, wanted by `multi-user.target`.
 
-Data: `/var/local/data/EntryCarPlay` (`oem`: `bmw` or `mini` for the car icon; `state`: the pairing). `/` is made
+Data: `/var/local/data/EntryCarPlay` (`oem`: `bmw` or `mini` for the car icon; `screen-coding`: the screen's coding,
+from the iDrive plugin; `state`: the pairing). `/` is made
 writable only while the files are copied. No factory file of the unit is changed. Jiraiya43's Android Auto leaves Apple
 devices alone and CarPlay takes only them: one phone each.
 
@@ -112,6 +132,7 @@ devices alone and CarPlay takes only them: one phone each.
 | `--no-audio` | CarPlay offers no sound (no audio features, formats or latencies): the iPhone keeps it on Bluetooth | Nothing |
 | `--ui DIR` | State and control files for the iDrive menu | RAM only |
 | `--oem bmw\|mini` | The car icon in CarPlay | Nothing |
+| `--cid "size=S res=R ar=A mini=M full=F"` | The screen's coding as the iDrive plugin read it: CarPlay's part of the screen and its mm as the factory's | Nothing |
 | `--udev-hold` | Keeps the unit's `99-ipod.rules` from putting the iPhone back into its iPod configuration while it runs | RAM only, undone at the end |
 | `--state DIR` | Where the pairing is kept (default `/tmp/entry-cp/state`, RAM) | That folder |
 | `--vmost-watch S`, `--input-probe S`, `--audio-test S`, `--touch-sniff S` | Read-only probes for the development | Nothing |
@@ -119,7 +140,8 @@ devices alone and CarPlay takes only them: one phone each.
 ## The iDrive menu row (`hmiapp/`)
 
 An iDrive app (a plugin of `HmiMain3D`) for an "Apple CarPlay" row in the Media menu, next to Android Auto's: it shows
-CarPlay again, and holds the options (start with the iPhone, car icon). In reverse gear (CDS `driving.gear`) it moves
+CarPlay again, and holds the options (start with the iPhone, car icon); at its start it writes the brand and the
+screen's coding as iDrive has it, for the service. In reverse gear (CDS `driving.gear`) it moves
 CarPlay aside for iDrive's camera and PDC, and back once the car goes faster than 12 km/h (zukica). It is a separate program, built on Jiraiya43's
 iDrive app framework, under the PolyForm Noncommercial License 1.0.0 (`hmiapp/README.md`). Installed in
 `/opt/hmi/data/ro/Plugins/EntryCarPlayDW`. It worked on the bench under its earlier name and folder
