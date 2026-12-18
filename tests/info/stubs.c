@@ -14,6 +14,9 @@ int source_held(int which) { (void)which; return 0; }
 int source_taken(int which) { (void)which; return 0; }
 int source_refused(int which) { (void)which; return 0; }
 void source_want(int which, int on) { (void)which; (void)on; }
+void source_input(long long at, int to_idrive) { (void)at; (void)to_idrive; }
+void source_screen(long long at) { (void)at; }
+void source_call(int on) { (void)on; }
 void touch_start(void) {}
 void touch_stop(void) {}
 void ui_state(const char* word) { (void)word; }

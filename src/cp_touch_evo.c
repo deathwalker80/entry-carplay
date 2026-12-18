@@ -717,6 +717,8 @@ static void* touch_thread(void* arg)
             ++msgs;
             if (got > 0 || g_slot[0].down || g_slot[1].down)   /* nothing to say while no finger is down */
                 apply(c, got);
+            if (got > 0)   /* the driver's hand (cp_source_evo.c) */
+                source_input(ms_now(), 0);
             if (msgs <= 5 && got > 0)
                 say("touch: finger %d at %d,%d -> %d,%d on the CarPlay screen", c[0].id, c[0].x, c[0].y,
                     scale_x(c[0].x), scale(c[0].y, g_opt.touch_panel_h, g_opt.height));

@@ -418,6 +418,8 @@ static void event(const struct knob_event* e)
         else
             say("knob: key %s %s (byte or bit 0x%02x)", knob_slot_name(e->code), e->down ? "down" : "up", e->raw);
     }
+    if (!g_forward || !g_live)   /* iDrive's: the driver's hand on the head unit (cp_source_evo.c) */
+        source_input(ms_now(), 1);
     if (!g_forward)
         return;
     if (!g_live) {   /* hidden: only the push is watched, for its 2 s hold (knob_thread) */
@@ -433,8 +435,11 @@ static void event(const struct knob_event* e)
         snprintf(l, sizeof(l), "K 4 %d", e->down);
     else if (e->code == 0)   /* MENU: CarPlay's home */
         snprintf(l, sizeof(l), "K 3 %d", e->down);
-    else
+    else {
+        source_input(ms_now(), 1);   /* a key left to iDrive (MEDIA, RADIO, ...) */
         return;
+    }
+    source_input(ms_now(), 0);
     queue(l);
 }
 

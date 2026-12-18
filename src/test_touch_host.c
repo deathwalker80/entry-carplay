@@ -9,6 +9,7 @@ volatile int g_stop;
 void say(const char* fmt, ...) { va_list a; va_start(a, fmt); vprintf(fmt, a); va_end(a); putchar('\n'); }
 long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
 void airplay_hid(unsigned uid, const unsigned char* r, unsigned n) { (void)uid; (void)r; (void)n; }
+void source_input(long long at, int to_idrive) { (void)at; (void)to_idrive; }
 static int fails;
 static void check(int ok, const char* what) { printf("%s: %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; }
 

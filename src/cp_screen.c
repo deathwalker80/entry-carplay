@@ -312,6 +312,7 @@ int screen_open(const unsigned char key[32], unsigned short* port)
         } else if (g_opt.knob)
             knob_start();
         g_away = 0;
+        source_screen(ms_now());   /* CarPlay took the screen (cp_source_evo.c) */
         ui_state("shown");
     }
     g_closing = 0;
@@ -367,6 +368,7 @@ void screen_show(void)
     if (g_opt.knob)
         knob_forward(1);
     airplay_key_frame();   /* the decoder starts on a key frame */
+    source_screen(ms_now());
     say("screen: CarPlay shown again");
     ui_state("shown");
 }

@@ -65,8 +65,145 @@ static int is(int i, uint16_t addr, uint8_t fb, uint8_t inst, uint16_t fkt, uint
         && !memcmp(m->data, d, n);
 }
 
+/* a new session at t, CarPlay on the screen: the music asks 0x315 (the table before: tb), granted, the table after: ta */
+static void session_grant(long long t, const uint8_t* tb, uint16_t nb, const uint8_t* ta, uint16_t na);
+
 static int table_read(int i) { return i < nsent && sent[i].m.fkt == 0xc03 && sent[i].m.op == 0x1 && sent[i].m.fblock == 0x03; }
 static void handle_of(int i, uint8_t h[2]) { h[0] = sent[i].d[0]; h[1] = sent[i].d[1]; }
+
+static void session_grant(long long t, const uint8_t* tb, uint16_t nb, const uint8_t* ta, uint16_t na)
+{
+    uint8_t h[2];
+    nsent = 0;
+    source_init(fake_send);
+    source_screen(t);
+    source_want(0, 1);
+    source_tick(t);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, tb, nb, t + 10);
+    source_tick(t + 20);
+    handle_of(nsent - 1, h);
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, t + 100);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, ta, na, t + 150);
+    source_tick(t + 200);
+}
+
+static int asks(int i, uint16_t c)
+{
+    return i >= 0 && i < nsent && sent[i].m.fkt == 0x053 && sent[i].m.op == 0x6 && ((sent[i].d[2] << 8) | sent[i].d[3]) == c;
+}
+
+/* iDrive brings back its last source by itself early in a session (Jiraiya43's issue #393, PR #411) */
+static void idrive_own_source(void)
+{
+    static const uint8_t none[] = {0, 0, 0x00, 0x84, 2, 0x00, 0x85, 2},
+                         w315[] = {0, 0, 0x00, 0x84, 2, 0x00, 0x85, 2, 0x03, 0x15, 3},
+                         bt[] = {0, 0, 0x00, 0x84, 2, 0x00, 0x85, 2, 0x00, 0xa0, 2},
+                         two[] = {0, 0, 0x00, 0x84, 2, 0x00, 0x85, 2, 0x00, 0xa0, 2, 0x01, 0x00, 2};
+    uint8_t h[2];
+    long long t;
+    int b;
+
+    /* 3 s into the session, nothing touched: Bluetooth audio (0x0A0) in 0x315's place */
+    t = 100000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    check(source_held(0), "iDrive's own: 0x315 held");
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 3000);
+    check(!source_held(0) && !source_taken(0) && !source_refused(0), "iDrive's own: not taken, the iPhone not told");
+    b = nsent;
+    source_tick(t + 4000);
+    source_tick(t + 4999);
+    check(nsent == b, "iDrive's own: nothing asked for 2 s");
+    source_tick(t + 5000);
+    check(nsent == b + 1 && table_read(b), "iDrive's own: after 2 s the table read first");
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 5010);
+    source_tick(t + 5020);
+    check(asks(nsent - 1, 0x315), "iDrive's own: then 0x315 asked again");
+    handle_of(nsent - 1, h);
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, t + 5100);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, w315, sizeof(w315), t + 5150);
+    check(source_held(0), "iDrive's own: 0x315 held again");
+    source_want(0, 0);
+    source_tick(t + 6000);
+    check(asks(nsent - 1, 0x0a0), "iDrive's own: at the end the source iDrive brought back (0x0A0) built again");
+
+    /* once a session: the second time the driver's choice */
+    t = 200000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 3000);
+    source_tick(t + 5000);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 5010);
+    source_tick(t + 5020);
+    handle_of(nsent - 1, h);
+    in(0x0101, 0x03, 0x00, 0x053, 0xd, h, 2, t + 5100);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, w315, sizeof(w315), t + 5150);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 9000);
+    b = nsent;
+    source_tick(t + 12000);
+    check(source_taken(0) && nsent == b, "once a session: the second time taken, not asked again");
+    source_want(0, 0);
+
+    /* the driver's hand in the 2 s before asking again: his choice */
+    t = 300000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 3000);
+    source_input(t + 3500, 0);
+    source_tick(t + 3600);
+    b = nsent;
+    source_tick(t + 5100);
+    check(source_taken(0) && nsent == b, "a hand within the 2 s: taken, not asked again");
+    source_want(0, 0);
+
+    /* after 30 s: the driver's choice */
+    t = 400000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    source_tick(t + 30000);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 30001);
+    b = nsent;
+    source_tick(t + 33000);
+    check(source_taken(0) && nsent == b, "after 30 s: taken");
+    source_want(0, 0);
+
+    /* two new connections in 0x315's place: not one source brought back, the driver's choice */
+    t = 500000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, two, sizeof(two), t + 3000);
+    b = nsent;
+    source_tick(t + 6000);
+    check(source_taken(0) && nsent == b, "two new connections: taken");
+    source_want(0, 0);
+
+    /* a phone call on CarPlay: not iDrive's own */
+    t = 600000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    source_call(1);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 3000);
+    source_call(0);
+    b = nsent;
+    source_tick(t + 6000);
+    check(source_taken(0) && nsent == b, "a call on: taken");
+    source_want(0, 0);
+
+    /* the controller on iDrive since CarPlay took the screen, 9 s before: the driver's choice */
+    t = 700000;
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    source_input(t + 1000, 1);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 10000);
+    b = nsent;
+    source_tick(t + 13000);
+    check(source_taken(0) && nsent == b, "iDrive used since CarPlay took the screen: taken");
+    source_want(0, 0);
+
+    /* iDrive used before the session (CarPlay took the screen after), CarPlay's controller 7 s before: iDrive's own */
+    t = 800000;
+    source_input(t - 1000, 1);
+    session_grant(t, none, sizeof(none), w315, sizeof(w315));
+    source_input(t + 1000, 0);
+    in(0x0101, 0x03, 0x00, 0xc03, 0xc, bt, sizeof(bt), t + 8000);
+    check(!source_taken(0), "iDrive used before the session, CarPlay's controller 7 s before: iDrive's own");
+    source_tick(t + 10000);
+    check(table_read(nsent - 1), "and asked again after 2 s");
+    source_want(0, 0);
+}
 
 int main(void)
 {
@@ -142,6 +279,7 @@ int main(void)
     in(0x0101, 0x03, 0x00, 0xc03, 0xc, with315, 8, 1150);
     check(source_held(0), "held again");
     b = nsent;
+    source_input(1190, 1);   /* the driver's controller on iDrive: his radio (not iDrive's own doing) */
     in(0x0101, 0x03, 0x00, 0xc03, 0xc, t001, 8, 1200);
     source_tick(1300);
     source_tick(1400);
@@ -315,6 +453,7 @@ int main(void)
         check(nkeys == 2 && !strcmp(keys[0], "K 84 1") && !strcmp(keys[1], "K 84 0") && nsent == 0,
               "voice button: Siri down once, up once, not answered");
     }
+    idrive_own_source();
     if (!fails)
         printf("SOURCE TEST OK\n");
     return fails ? 1 : 0;

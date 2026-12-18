@@ -38,6 +38,14 @@
  * then; refused with ErrorCode 0x07 for its connection, it is not in this car: not asked again in this run. A build
  * not answered is removed all the same (granted late, it would keep the speakers). 0x31A and 0x319 are removed after
  * their prompt. source_refused() tells the sound at once that a route will not come (its output goes elsewhere).
+ * One exception to "another source the driver picked", once a session (Jiraiya43's EntryNav2-Android-Auto, his issue
+ * #393 and PR #411, written here from his description): iDrive brings its last source back by itself seconds into a
+ * session (his car: the phone's Bluetooth audio built 3 s in, nothing touched, the music stopped at each start). 0x315
+ * leaving the table within 30 s of the session's start with one new connection in its place, the driver's hand on
+ * nothing that reaches iDrive since CarPlay last took the screen nor on anything at all in the last 5 s, no phone call:
+ * iDrive's own doing. 0x315 is asked again 2 s later (unless the driver's hand comes meanwhile), and the source rebuilt
+ * at the end is then that one. Not seen here, so taken for iDrive's: a touch on iDrive's own screen, its favourite keys,
+ * the steering wheel's source key, a voice command, the audio knob; at most once a session.
  * Nothing here runs until the program is registered as the owner of 0x24.0x70 (cp_knob_evo.c, the head unit's library).
  * The vMOST messages come and go through cp_knob_evo.c's connection: source_message() from its reader, source_tick()
  * on its loop (its thread only), the send function back to it; source_want() and source_held() from the sound's threads. */
@@ -82,6 +90,9 @@
 #define STREAM_MS 3000       /* the audio stream manager's answer */
 #define TABLE_MS 2000        /* a table read's answer */
 #define LOG_LINES 400
+#define RESTORE_MS 30000     /* iDrive's own source back: only this long after the session's start */
+#define HAND_MS 5000         /* the driver's hand on anything this recently: the driver's choice */
+#define REASK_MS 2000        /* 0x315 asked again this long after iDrive took it by itself */
 
 static const uint8_t WIDTH[SOURCES] = {4, 4, 4, 2, 2, 4, 2, 4, 4};
 static const uint16_t CONN[ROUTES] = {0x315, 0x31a, 0x319};
@@ -101,6 +112,9 @@ struct route {
     unsigned table_wait;       /* R_TABLE: the table count to pass */
     int learn;                 /* 0x315 granted: the next table tells which source it replaced */
     unsigned seen_gen;
+    long long reask_at;        /* taken by iDrive by itself: asked again from then */
+    long long restored_at;     /* when that was seen */
+    int reask;                 /* waiting to ask again */
 };
 
 static struct {
@@ -127,9 +141,73 @@ static struct {
     int ntable, nbefore;
     unsigned table_gen;                  /* tables received */
     uint16_t previous;                   /* the source 0x315 took the place of; 0 unknown */
+    uint16_t with315[MAX_TABLE];         /* the last table listing 0x315 while held */
+    int nwith315;
+    long long started;                   /* the session's start: the first tick */
+    int started_set;
+    int restored;                        /* iDrive's own source taken back once this session */
     unsigned info_sent;                  /* the track details' generation last sent to iDrive */
     long long info_at;
 } S;
+
+/* The driver's hand (any thread): the controller, the touchscreen, the keys that come here, the car icon in CarPlay.
+ * Kept across sessions (not in S): CarPlay may take the screen before the sound starts. */
+static pthread_mutex_t g_hand_lock = PTHREAD_MUTEX_INITIALIZER;
+static long long g_hand_at, g_idrive_at, g_screen_at;   /* under g_hand_lock */
+static int g_hand_seen, g_idrive_seen, g_screen_seen, g_call;
+
+void source_input(long long at, int to_idrive)
+{
+    pthread_mutex_lock(&g_hand_lock);
+    g_hand_at = at;
+    g_hand_seen = 1;
+    if (to_idrive) {
+        g_idrive_at = at;
+        g_idrive_seen = 1;
+    }
+    pthread_mutex_unlock(&g_hand_lock);
+}
+
+void source_screen(long long at)
+{
+    pthread_mutex_lock(&g_hand_lock);
+    g_screen_at = at;
+    g_screen_seen = 1;
+    pthread_mutex_unlock(&g_hand_lock);
+}
+
+void source_call(int on)
+{
+    pthread_mutex_lock(&g_hand_lock);
+    g_call = on;
+    pthread_mutex_unlock(&g_hand_lock);
+}
+
+/* Why the driver (or a call), not iDrive, made 0x315 leave at now; 0: nothing of the driver's seen. since: the
+ * session's start (a hand on iDrive before it counts only within HAND_MS). */
+static const char* driver_did(long long now, long long since)
+{
+    const char* why = 0;
+    pthread_mutex_lock(&g_hand_lock);
+    if (g_call)
+        why = "a phone call on";
+    else if (g_hand_seen && now - g_hand_at < HAND_MS)
+        why = "the driver's hand on the controller, the screen or a key in the last 5 s";
+    else if (g_idrive_seen && g_idrive_at >= since && (!g_screen_seen || g_idrive_at >= g_screen_at))
+        why = "the driver used iDrive since CarPlay last took the screen";
+    pthread_mutex_unlock(&g_hand_lock);
+    return why;
+}
+
+/* the driver's hand (or a call) since at */
+static int hand_since(long long at)
+{
+    int r;
+    pthread_mutex_lock(&g_hand_lock);
+    r = (g_hand_seen && g_hand_at >= at) || g_call;
+    pthread_mutex_unlock(&g_hand_lock);
+    return r;
+}
 
 /* CurrentAudioFileInfo 0xC9D, as the factory CARPLAY writes it (Jiraiya43's EntryNav2-Android-Auto,
  * platform/audio_file_info.hpp, read in CARPLAY and libhmil6services): [00 01] RelativeObjectPosition, [01 2A]
@@ -427,6 +505,21 @@ static void send_request(struct route* r, uint16_t fkt, uint16_t target, long lo
     r->handle = put(0xffff, CM_FB, CM_INST, fkt, OP_STARTRESULTACK, d, 4) ? 0 : h;   /* 0: sent again at a tick */
 }
 
+static int idrive_own(long long now, uint16_t* came);
+
+/* another source the driver picked: not asked again until the output starts anew */
+static void taken(int k)
+{
+    struct route* r = &S.route[k];
+    r->phase = R_IDLE;
+    r->stopped = 1;
+    r->taken = 1;
+    r->reask = 0;
+    S.taken[k] = 1;
+    S.held[k] = 0;
+    slog("0x%03x left the table: another source took the speakers, not asked again for this %s", CONN[k], WHAT[k]);
+}
+
 static void on_table(const uint8_t* d, unsigned n, long long now)
 {
     unsigned i;
@@ -459,12 +552,20 @@ static void on_table(const uint8_t* d, unsigned n, long long now)
                 slog("0x315: the source it took the place of is not known (%d left the table): 0x315 removed at the end",
                      gone);
         } else if (r->phase == R_HELD && !in && !r->learn) {
-            r->phase = R_IDLE;
-            r->stopped = 1;
-            r->taken = 1;
-            S.taken[k] = 1;
+            uint16_t came = 0;
             S.held[k] = 0;
-            slog("0x%03x left the table: another source took the speakers, not asked again for this %s", CONN[k], WHAT[k]);
+            if (k == 0 && idrive_own(now, &came)) {
+                r->phase = R_IDLE;
+                r->reask = 1;
+                r->reask_at = now + REASK_MS;
+                r->restored_at = now;
+                S.restored = 1;
+                slog("0x315 left the table %lld ms into the session, 0x%03x in its place, the driver's hand on nothing: "
+                     "iDrive brought back its last source by itself; 0x315 asked again in %d ms (once a session)",
+                     now - S.started, came, REASK_MS);
+            } else {
+                taken(k);
+            }
         } else if (r->phase == R_CHECK) {
             if (in && r->fkt == F_BUILD) {   /* the source rebuilt, 0x315 still there: removed */
                 slog("0x%03x still listed after giving it back: removed", CONN[k]);
@@ -476,6 +577,36 @@ static void on_table(const uint8_t* d, unsigned n, long long now)
             }
         }
     }
+    if (S.route[0].phase == R_HELD && !S.route[0].learn && listed(S.table, S.ntable, CONN[0])) {
+        memcpy(S.with315, S.table, sizeof(S.with315));
+        S.nwith315 = S.ntable;
+    }
+}
+
+/* 0x315 gone while held (on_table): iDrive's own doing? came: the connection in its place */
+static int idrive_own(long long now, uint16_t* came)
+{
+    int j, n = 0;
+    const char* why;
+    if (S.restored || !S.started_set || now - S.started > RESTORE_MS || !S.nwith315)
+        return 0;
+    for (j = 0; j < S.ntable; ++j)
+        if (!listed(S.with315, S.nwith315, S.table[j]) && !ours(S.table[j])) {
+            ++n;
+            *came = S.table[j];
+        }
+    if (n != 1) {
+        slog("0x315 left the table %lld ms into the session with %d new connections in its place: the driver's choice",
+             now - S.started, n);
+        return 0;
+    }
+    why = driver_did(now, S.started);
+    if (why) {
+        slog("0x315 left the table %lld ms into the session, 0x%03x in its place: the driver's choice (%s)",
+             now - S.started, *came, why);
+        return 0;
+    }
+    return 1;
 }
 
 static struct route* by_handle(uint16_t h)
@@ -520,6 +651,7 @@ static void cm_message(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n, 
             slog("0x%03x granted after %lld ms: CarPlay's %s on the car's speakers", CONN[k], now - r->since, WHAT[k]);
             if (k == 0) {
                 r->learn = 1;
+                S.nwith315 = 0;   /* the tables of this grant only */
                 source_read_table();
             }
         } else {
@@ -582,6 +714,7 @@ void source_message(const struct source_msg* m, long long now)
             return;
         }
         if (m->fkt == F_TRACK && (m->op == 0x3 || m->op == 0x4)) {
+            source_input(now, 0);
             knob_key(m->op == 0x3 ? "K 87 1" : "K 88 1");
             knob_key(m->op == 0x3 ? "K 87 0" : "K 88 0");
             return;
@@ -590,6 +723,7 @@ void source_message(const struct source_msg* m, long long now)
             static int ptt;
             if (m->data[7] != ptt) {
                 ptt = m->data[7] ? 1 : 0;
+                source_input(now, 0);
                 knob_key(ptt ? "K 84 1" : "K 84 0");
             }
             return;
@@ -667,6 +801,10 @@ static void give_back(int k, long long now)
 void source_tick(long long now)
 {
     int i;
+    if (!S.started_set) {
+        S.started = now;
+        S.started_set = 1;
+    }
     if (S.held[0] && now - S.info_at >= 1000) {   /* a new track while the music is on the car: once a second at most */
         unsigned gen;
         pthread_mutex_lock(&g_info_lock);
@@ -693,11 +831,27 @@ void source_tick(long long now)
             r->seen_gen = gen;
             r->stopped = 0;
             r->taken = 0;
+            r->reask = 0;
             S.taken[i] = 0;
             S.refused[i] = r->absent;
         }
         switch (r->phase) {
         case R_IDLE:
+            if (r->reask) {   /* iDrive took 0x315 by itself: the driver's hand meanwhile makes it the driver's choice */
+                if (!want) {
+                    r->reask = 0;
+                    break;
+                }
+                if (hand_since(r->restored_at)) {
+                    slog("the driver's hand before 0x315 was asked again: kept as the driver's choice");
+                    taken(i);
+                    break;
+                }
+                if (now < r->reask_at)
+                    break;
+                r->reask = 0;
+                slog("0x315 asked again: the source iDrive brought back becomes the one rebuilt at the end");
+            }
             if (!want || r->stopped || r->absent)
                 break;
             if (i == 0) {   /* the table first: what 0x315 will take the place of */

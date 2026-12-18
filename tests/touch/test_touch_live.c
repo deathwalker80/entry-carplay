@@ -35,6 +35,7 @@ void say(const char* fmt, ...)
     }
 }
 long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+void source_input(long long at, int to_idrive) { (void)at; (void)to_idrive; }
 void airplay_hid(unsigned uid, const unsigned char* r, unsigned n)
 {
     if (uid != HID_TOUCH || n != 12)

@@ -231,6 +231,7 @@ struct session {
     int ntp_on;
     /* streams */
     int screen, audio[3], mic_pending;
+    int call;                  /* the main audio stream is a phone call (telephony) */
     struct net_addr mic_to;
     unsigned char mic_key[32];
     int mic_rate, mic_channels, mic_frames;
@@ -1262,6 +1263,10 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
                 audio_stream_open((int)type, audio_type ? audio_type : "default", fmt, connection, key, &dp, &cport))
                 continue;
             s->audio[type - 100] = 1;
+            if (type == 100) {   /* a phone call: no source change taken for iDrive's own (cp_source_evo.c) */
+                s->call = audio_type && !strcmp(audio_type, "telephony");
+                source_call(s->call);
+            }
             {
                 struct bp* e = bp_add(streams, bp_dict());
                 bp_set(e, "type", bp_int(type));
@@ -1300,6 +1305,10 @@ static void teardown(struct session* s, const struct bp* d)
         mic_stop();
         s->screen = 0;
         memset(s->audio, 0, sizeof(s->audio));
+        if (s->call) {
+            s->call = 0;
+            source_call(0);
+        }
         return;
     }
     for (i = 0; i < list->n; ++i) {
@@ -1313,6 +1322,10 @@ static void teardown(struct session* s, const struct bp* d)
                 mic_stop();
             audio_stream_close((int)type);
             s->audio[type - 100] = 0;
+            if (type == 100 && s->call) {
+                s->call = 0;
+                source_call(0);
+            }
         }
     }
 }
@@ -1340,6 +1353,7 @@ static void handle_command(struct session* s, const struct bp* body)
                 }
     } else if (!strcmp(type, "requestUI")) {   /* the car icon in CarPlay: the head unit's own screen */
         say("airplay: requestUI: the car icon was touched");
+        source_input(ms_now(), 1);   /* the driver asked for iDrive (cp_source_evo.c) */
         if (g_opt.display && !screen_hidden()) {
             screen_hide();
             change_screen(1, "user asked for the head unit");
@@ -1454,6 +1468,8 @@ static void session_end(struct session* s)
     mic_stop();
     screen_close();
     audio_stream_close(-1);
+    if (s->call)
+        source_call(0);
     if (s->ev_thread_on)
         pthread_join(s->ev_thread, 0);
     net_close(s->ev_listen);

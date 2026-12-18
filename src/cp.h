@@ -278,6 +278,11 @@ int source_taken(int which);           /* given up for another source the driver
 int source_refused(int which);         /* refused, unanswered or not in this car, since last wanted anew */
 int source_busy(void);                 /* a build or removal awaited, or a route held */
 void source_read_table(void);
+/* the driver's hand, for iDrive bringing back its last source by itself (any thread): an input to iDrive (1) or to
+ * CarPlay (0), CarPlay taking the screen, a phone call on CarPlay */
+void source_input(long long at, int to_idrive);
+void source_screen(long long at);
+void source_call(int on);
 
 /* ---- cp_knob_evo.c: the EntryEvo's iDrive controller (vMOST, FBlock 0xE5) ---- */
 
