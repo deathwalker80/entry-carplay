@@ -32,6 +32,7 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | Siri or a prompt whose own route the car refuses: played under the music's route `0x315` | **not tried yet** (bench or car) |
 | iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
 | CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | Lino's bench (BMW, 6.5" 800x480, 0.1.13): the coding read (`size=1 res=1 ar=22 mini=0 full=0`, `CID_DISP_AR` 1.07), 142x80 mm told to the iPhone, CarPlay on the screen; not in a car yet |
+| iDrive bringing back its last source by itself early in a session (0.1.16, below) | **not tried yet** (bench or car) |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car
@@ -66,13 +67,24 @@ the factory program (`src/cp_source_evo.c`):
   answers vmostd hands only to a copy of it);
 - at the end it builds again the source the music took the place of; another source picked in iDrive is left alone
   and the iPhone is told;
+- one exception, once a session (0.1.16; Jiraiya43's issue #393 and PR #411 in EntryNav2 Android Auto, written here
+  from his description): iDrive brings its last source back by itself seconds after the phone came (his car: the
+  phone's Bluetooth audio, the music stopped at each start). When `0x315` leaves within 30 s of the session's start
+  with one new connection in its place, no phone call on CarPlay, no hand on the controller, the screen or a key in
+  the last 5 s and none on iDrive since CarPlay last took the screen, `0x315` is asked again 2 s later (unless a hand
+  comes meanwhile) and that source is the one built again at the end. A touch on iDrive's own screen, its favourite
+  keys, the steering wheel's source key, a voice command and the audio knob do not reach `entry_carplay`: one of
+  them used in those 30 s is taken for iDrive's own doing, the first time only;
 - the sound is converted to the DSP's 44.1 kHz with a windowed sinc (`src/cp_resample.c`, measured in
   `tests/resample`).
 
 The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent.
 `--audio-route-test S` tries it with a tone (under `0x315`, then under `0x31A`). While CarPlay is the source, the car
 sends the steering wheel arrows (TrackInformation `0x434`) and the voice button (`0xcd3`) to it: next / previous track
-and Siri. iDrive asks it for the playing track (CurrentAudioFileInfo `0xC9D`), shown on the cluster and the HUD.
+and Siri. The voice button comes as iDrive's own message to the CarPlay source, as for the factory CarPlay: nothing
+in iDrive's voice control is hooked (oguzkarcan's v0.4.2-beta.4 leaves the button to iDrive on software of 2018
+and older because his hook into iDrive's voice listener could freeze the screen there; `entry_carplay` has no such
+hook). iDrive asks it for the playing track (CurrentAudioFileInfo `0xC9D`), shown on the cluster and the HUD.
 
 ### Screen
 
