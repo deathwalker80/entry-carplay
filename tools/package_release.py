@@ -9,6 +9,9 @@ Usage: package_release.py VERSION [OUT_DIR] [PLUGIN_BUILD_DIR]
 
 The iDrive plugin (hmiapp: the "Apple CarPlay" row of the Media menu, PolyForm Noncommercial 1.0.0) goes in
 opt/hmi/data/ro/Plugins/EntryCarPlayDW with its licence; Entry Plus installs it with the rest.
+
+The HUD arrows' program (from 0.1.17; a separate program, PolyForm Noncommercial 1.0.0, NOTICE-HUD.md), built by
+hud/build.sh, goes in opt/entry-carplay; it runs only when Entry Plus's HUD box was ticked.
 """
 import hashlib
 import io
@@ -24,10 +27,12 @@ PAYLOAD = [
     ("opt/entry-carplay/entry_carplay", "build/arm/entry_carplay", 0o755),
     ("opt/entry-carplay/entry-carplay-supervisor", "install/entry-carplay-supervisor", 0o755),
     ("etc/systemd/system/entry-carplay.service", "install/entry-carplay.service", 0o644),
+    ("opt/entry-carplay/entryevo-guidance-forwarder", "hud/build/entryevo-guidance-forwarder", 0o755),
 ]
 PLUGIN = "opt/hmi/data/ro/Plugins/EntryCarPlayDW/"
 EXTRAS = [("LICENSE-GPL-3.0.txt", "LICENSE-GPL-3.0.txt"), ("NOTICE.md", "NOTICE.md"),
-          ("LICENSE-PolyForm-Noncommercial.md", "hmiapp/LICENSE-PolyForm-Noncommercial.md")]
+          ("LICENSE-PolyForm-Noncommercial.md", "hmiapp/LICENSE-PolyForm-Noncommercial.md"),
+          ("NOTICE-HUD.md", "hud/NOTICE-HUD.md")]
 
 
 def main():
@@ -41,6 +46,8 @@ def main():
         files[path] = (open(os.path.join(ROOT, src), "rb").read(), mode)
     if files["opt/entry-carplay/entry_carplay"][0][:4] != b"\x7fELF":
         sys.exit("build/arm/entry_carplay is not an ELF program: run make first")
+    if files["opt/entry-carplay/entryevo-guidance-forwarder"][0][:4] != b"\x7fELF":
+        sys.exit("hud/build/entryevo-guidance-forwarder is not an ELF program: run hud/build.sh first")
     # the iDrive plugin: the library as built, its manifest and xml, its texts and images as make_db.py makes them
     lib = open(os.path.join(plugin_build, "libEntryCarPlayDW.so"), "rb").read()
     if lib[:4] != b"\x7fELF":

@@ -1,0 +1,135 @@
+Patch by zukica (https://github.com/zukica/Entrynav2-wired-carplay-no-wifi-port, patches/hud-forwarder/,
+PolyForm Noncommercial 1.0.0): the forwarder also listens on 127.0.0.1:42043 for entry_carplay's raw iAP2 route
+guidance messages and caps its log at 256 KB. Unchanged here; applies to Stratosphere08's commit a831050.
+
+--- a/src/entryevo_guidance_forwarder.cpp
++++ b/src/entryevo_guidance_forwarder.cpp
+@@ -4,9 +4,11 @@
+ #include "entryevo_guidance_udp.h"
+ #include "entryevo_vmost.h"
+ #include "f54_most_sink.h"
++#include "rgd_guidance_adapter.h"
+ 
+ #include <arpa/inet.h>
+ #include <fcntl.h>
++#include <sys/stat.h>
+ #include <netinet/in.h>
+ #include <poll.h>
+ #include <signal.h>
+@@ -37,6 +39,8 @@
+   const int fd = open("/tmp/entryevo-guidance-forwarder.log",
+                       O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+   if (fd < 0) return;
++  struct stat st;  // keep /tmp (RAM) small on long drives
++  if (fstat(fd, &st) == 0 && st.st_size > 256 * 1024) (void)ftruncate(fd, 0);
+   char bounded[1200];
+   const int count = snprintf(bounded, sizeof(bounded), "%s\n", line.c_str());
+   if (count > 0) {
+@@ -48,13 +52,17 @@
+   close(fd);
+ }
+ 
+-int open_receiver() {
++// entry-carplay (our own iAP2 host) sends the raw iAP2 guidance messages here:
++// [u16 big-endian message id 0x5201/0x5202/0x5204][parameter payload].
++const std::uint16_t kRawIap2Port = 42043;
++
++int open_receiver(std::uint16_t port = entryevo::kEntryEvoGuidanceUdpPort) {
+   const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+   if (fd < 0) return -1;
+   sockaddr_in address;
+   std::memset(&address, 0, sizeof(address));
+   address.sin_family = AF_INET;
+-  address.sin_port = htons(entryevo::kEntryEvoGuidanceUdpPort);
++  address.sin_port = htons(port);
+   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+   if (bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0) {
+     close(fd);
+@@ -83,7 +91,8 @@
+   signal(SIGHUP, SIG_IGN);
+ 
+   const int receiver = open_receiver();
+-  if (receiver < 0) {
++  const int raw_receiver = open_receiver(kRawIap2Port);
++  if (receiver < 0 || raw_receiver < 0) {
+     log_line("forwarder UDP bind failed errno=" + std::to_string(errno));
+     return 1;
+   }
+@@ -93,6 +102,8 @@
+   entryevo::AcquisitionSession session;
+   const entryevo::SessionToken token = ready_session(&session);
+   entryevo::F54GuidanceOutput output(sink);
++  entryevo::RgdGuidanceAdapter adapter;
++  const entryevo::SessionToken raw_token = ready_session(&adapter.session());
+ 
+   // Registry and C04 discovery only. With no owned output this cannot erase OEM
+   // content, and it prevents the layout/first-navigation-frame deadlock.
+@@ -112,11 +123,13 @@
+   log_line("forwarder ready; loopback UDP receiver active");
+ 
+   while (!stop_requested) {
+-    pollfd input;
+-    input.fd = receiver;
+-    input.events = POLLIN;
+-    input.revents = 0;
+-    const int ready = poll(&input, 1, 100);
++    pollfd inputs[2];
++    inputs[0].fd = receiver;
++    inputs[1].fd = raw_receiver;
++    inputs[0].events = inputs[1].events = POLLIN;
++    inputs[0].revents = inputs[1].revents = 0;
++    const int ready = poll(inputs, 2, 100);
++    const pollfd& input = inputs[0];
+     if (ready < 0 && errno != EINTR) {
+       log_line("forwarder UDP poll failed errno=" + std::to_string(errno));
+       result = 1;
+@@ -155,6 +168,41 @@
+       }
+     }
+ 
++    if (ready > 0 && (inputs[1].revents & POLLIN) != 0) {
++      unsigned char bytes[4096];
++      sockaddr_in source;
++      socklen_t source_size = sizeof(source);
++      std::memset(&source, 0, sizeof(source));
++      const ssize_t count = recvfrom(
++          raw_receiver, bytes, sizeof(bytes), 0,
++          reinterpret_cast<sockaddr*>(&source), &source_size);
++      if (count > 2 && source.sin_family == AF_INET &&
++          source.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
++        const unsigned id = (bytes[0] << 8) | bytes[1];
++        const std::uint8_t* payload = bytes + 2;
++        const std::size_t size = static_cast<std::size_t>(count) - 2;
++        const std::uint64_t now = monotonic_ms();
++        entryevo::RgdAdapterOutcome result;
++        if (id == 0x5201) result = adapter.handle_update(raw_token, payload, size, now);
++        else if (id == 0x5202) result = adapter.handle_maneuver(raw_token, payload, size, now);
++        else if (id == 0x5204) result = adapter.handle_lane(raw_token, payload, size, now);
++        if (result.applied()) {
++          const entryevo::GuidanceView view = adapter.view(now);
++          output.set_layout(sink.layout());
++          const bool accepted = output.update(token, session, view);
++          guidance_active = view.visible;
++          if (guidance_active) last_guidance_at = now;
++          char line[256];
++          snprintf(line, sizeof(line), "iap2 %04x visible=%d type=%u dist=%u output=%d drawn=%d",
++                   id, view.visible ? 1 : 0, view.maneuver.maneuver_type,
++                   view.maneuver.distance_m, accepted ? 1 : 0, sink.drawn() ? 1 : 0);
++          log_line(line);
++        } else if (id == 0x5201 || id == 0x5202 || id == 0x5204) {
++          log_line("iap2 " + std::to_string(id) + " not applied: " + result.reason);
++        }
++      }
++    }
++
+     const std::uint64_t now = monotonic_ms();
+     if (guidance_active && now >= last_guidance_at &&
+         now - last_guidance_at >= kGuidanceStaleMs) {
+@@ -185,6 +233,7 @@
+   (void)output.clear(token);
+   sink.stop();
+   close(receiver);
++  close(raw_receiver);
+   log_line("forwarder stopped");
+   return result;
+ }

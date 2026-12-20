@@ -33,6 +33,7 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
 | CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | Lino's bench (BMW, 6.5" 800x480, 0.1.13): the coding read (`size=1 res=1 ar=22 mini=0 full=0`, `CID_DISP_AR` 1.07), 142x80 mm told to the iPhone, CarPlay on the screen; not in a car yet |
 | iDrive bringing back its last source by itself early in a session (0.1.16, below) | **not tried yet** (bench or car) |
+| CarPlay's arrows on the factory HUD (0.1.17, the HUD box of Entry Plus, below) | the same program and patch worked in zukica's X1 F48 (HUD); started by our service from 0.1.17: **not tried yet** (bench or car; the bench has no HUD) |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car
@@ -129,12 +130,34 @@ The archive `entry-carplay-VERSION-armhf.tar` holds the files at the paths they 
   logs in `/tmp/entry-carplay`, the last three sessions kept in `/var/local/data/EntryCarPlay/logs`;
 - `/etc/systemd/system/entry-carplay.service`, wanted by `multi-user.target`;
 - `/opt/hmi/data/ro/Plugins/EntryCarPlayDW/`: the iDrive plugin of the Media menu's "Apple CarPlay" row (`hmiapp`,
-  PolyForm Noncommercial 1.0.0, its licence in the archive as `LICENSE-PolyForm-Noncommercial.md`).
+  PolyForm Noncommercial 1.0.0, its licence in the archive as `LICENSE-PolyForm-Noncommercial.md`);
+- `/opt/entry-carplay/entryevo-guidance-forwarder` (from 0.1.17): the HUD arrows' program (below), a separate program
+  under the PolyForm Noncommercial 1.0.0, its notices in the archive as `NOTICE-HUD.md`. Installed always, run only
+  with the file `/var/local/data/EntryCarPlay/hud` (Entry Plus's HUD box, off by default).
 
 Data: `/var/local/data/EntryCarPlay` (`oem`: `bmw` or `mini` for the car icon; `screen-coding`: the screen's coding,
 from the iDrive plugin; `state`: the pairing). `/` is made
 writable only while the files are copied. No factory file of the unit is changed. Jiraiya43's Android Auto leaves Apple
 devices alone and CarPlay takes only them: one phone each.
+
+## CarPlay's arrows on the factory HUD
+
+CarPlay's route guidance (Apple Maps, Google Maps and other apps that give it) on the factory head-up display, for cars
+that have one: arrow, distance, street, lanes. `entry_carplay` asks the iPhone for the route guidance and sends its
+messages, raw, over UDP to `127.0.0.1:42043`; the drawing is done by a separate program, Stratosphere08's
+[entryevo-entrynav2-carplay-HUD](https://github.com/Stratosphere08/entryevo-entrynav2-carplay-HUD) forwarder with
+zukica's patch that makes it listen on that port (`hud/`, built by `hud/build.sh` from fixed commits; zukica's
+write-up: [Entrynav2-wired-carplay-no-wifi-port](https://github.com/zukica/Entrynav2-wired-carplay-no-wifi-port)).
+It opens the unit's own `libvmostclient.so`, looks for the HUD (`0x82/0x00`) and the 6WB cluster (`0x82/0x02`) on the
+MOST bus, draws on them, steps aside while the car's own navigation guides, and clears what it drew when the guidance
+ends or it stops. It worked in zukica's X1 F48 with the factory HUD; Stratosphere08 made it on a MINI F54.
+
+It is in the archive from 0.1.17 and runs only when the HUD box was ticked in Entry Plus (the file
+`/var/local/data/EntryCarPlay/hud`): the supervisor keeps it running beside CarPlay, starts it again 10 s after it
+ends, and leaves it off until the next start of the service after 5 runs in a row shorter than 60 s. Its log:
+`/tmp/entryevo-guidance-forwarder.log` (RAM, 256 KB at most), copied with the others by the menu's "Copy logs to USB
+stick". Without the box nothing changes: the route guidance goes to the port and nobody reads it. PolyForm
+Noncommercial 1.0.0, free, never for commercial use (`hud/NOTICE-HUD.md`).
 
 ## Options of `entry_carplay`
 
@@ -174,10 +197,12 @@ make deps                    # lwIP, Monocypher, Mbed TLS at fixed versions
 make && make check           # build/arm/entry_carplay
 make test                    # host tests
 (cd hmiapp && sh build.sh SDK OUT)         # the iDrive plugin (see hmiapp/README.md)
+sh hud/build.sh                            # the HUD arrows' program (hud/build/entryevo-guidance-forwarder)
 python3 tools/package_release.py VERSION dist OUT   # dist/entry-carplay-VERSION-armhf.tar and its .sha256
 ```
 
 ## License
 
-GPL-3.0-only. See [NOTICE.md](NOTICE.md). Apple, CarPlay and iPhone are trademarks of Apple Inc.; BMW and MINI are
+GPL-3.0-only. See [NOTICE.md](NOTICE.md). The iDrive plugin (`hmiapp/`) and the HUD arrows' program (`hud/`) are
+separate programs under the PolyForm Noncommercial 1.0.0 (`hmiapp/README.md`, `hud/NOTICE-HUD.md`). Apple, CarPlay and iPhone are trademarks of Apple Inc.; BMW and MINI are
 trademarks of BMW AG. Not affiliated with or endorsed by either.

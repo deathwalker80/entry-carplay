@@ -51,6 +51,24 @@ for bad in "size=3 res=2 ar=16 mini=1 full=1" "size=5 res=2 ar=22 mini=1 full=1"
 done
 printf 'size=3 res=2 ar=22 mini=1 full=1\nsize=1 res=1 ar=15 mini=0 full=0\n' > \$V/screen-coding; screen_coding
 [ "\$CID" = "size=3 res=2 ar=22 mini=1 full=1" ] || fail "screen-coding: the first line only: \$CID"
+# the HUD arrows: run only with the file hud and the program there; 5 short runs in a row: left off; its log copied
+D=$T/D; HUD=\$D/entryevo-guidance-forwarder; HUDLOG=$T/hud.log
+mkdir -p \$D
+printf '#!/bin/sh\\necho run >> $T/hud-runs\\nexit 3\\n' > \$HUD
+chmod 755 \$HUD
+hud_keeper
+[ ! -f $T/hud-runs ] || fail "HUD program run without the file hud"
+touch \$V/hud
+hud_keeper
+[ "\$(grep -c run $T/hud-runs)" = 5 ] || fail "HUD program: 5 short runs, then off: \$(grep -c run $T/hud-runs)"
+grep -q "HUD arrows: ended 5 times in a row within 60 s (last exit 3)" \$R/supervisor.log || fail "HUD: left off logged"
+chmod 644 \$HUD; rm -f $T/hud-runs
+hud_keeper
+[ ! -f $T/hud-runs ] || fail "HUD program run while not executable"
+echo "forwarder log" > \$HUDLOG
+copy_logs
+set -- \$(cat \$R/copy-result)
+[ "\$1" = ok ] && [ -f "\$3/hud.log" ] || fail "HUD log copied: \$(cat \$R/copy-result)"
 echo "SUPERVISOR TEST OK"
 EOT
 busybox sh $T/test.sh

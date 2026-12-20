@@ -20,7 +20,11 @@
 #   - unplugged: no iPhone for 3 s in a row (given back, the unit enumerates it again in well under a second);
 #   - /tmp/entry-carplay/copy-logs (the menu's "Copy logs to USB stick"): the logs copied to the first USB stick mounted
 #     writable under /media, in a folder EntryCarPlay-logs-<date>; the result in /tmp/entry-carplay/copy-result
-#     ("ok N", "nostick" or "error"), for the menu.
+#     ("ok N", "nostick" or "error"), for the menu;
+#   - the file $V/hud (Entry Plus's HUD box): the HUD arrows' program (entryevo-guidance-forwarder, a separate program,
+#     PolyForm Noncommercial, NOTICE-HUD.md) kept running beside us, started again 10 s after it ends; after 5 runs in
+#     a row shorter than 60 s it is left off until the next start of the service. entry_carplay sends it the iPhone's
+#     route guidance on 127.0.0.1:42043; its log: /tmp/entryevo-guidance-forwarder.log (256 KB at most).
 # The test app stops this service while it runs (systemctl stop entry-carplay) and starts it again at its end.
 
 D=/opt/entry-carplay
@@ -30,6 +34,9 @@ GUARD=/run/udev/rules.d/99-zz-entry-carplay-guard.rules
 GUARDLINE='SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", MODE="0600", OWNER="root", GROUP="root"'
 child=
 copier=
+hud=
+HUD=$D/entryevo-guidance-forwarder
+HUDLOG=/tmp/entryevo-guidance-forwarder.log
 
 mkdir -p $R
 
@@ -140,7 +147,7 @@ copy_logs() {   # to the first USB stick (/dev/sd*) mounted writable under /medi
         return
     fi
     k=0
-    for f in $V/logs/session-*.log $R/session-*.log $R/supervisor.log $V/app.log $V/app.old.log; do
+    for f in $V/logs/session-*.log $R/session-*.log $R/supervisor.log $V/app.log $V/app.old.log $HUDLOG; do
         [ -f "$f" ] || continue
         case "$f" in
             $V/logs/*) name=kept-${f##*/} ;;
@@ -162,9 +169,37 @@ copier() {   # the menu's requests, also while a session runs (the main loop wai
     done
 }
 
+hud_keeper() {   # the HUD arrows, only with the file $V/hud and the program there
+    short=0
+    while [ -f $V/hud ] && [ -x $HUD ]; do
+        read t0 rest </proc/uptime
+        log "HUD arrows: $HUD started"
+        LD_LIBRARY_PATH=/usr/lib:/usr/local/lib $HUD >/dev/null 2>&1 &
+        fwd=$!
+        wait $fwd
+        rc=$?
+        read t1 rest </proc/uptime
+        if [ $((${t1%%.*} - ${t0%%.*})) -lt 60 ]; then
+            short=$((short + 1))
+        else
+            short=0
+        fi
+        if [ $short -ge 5 ]; then
+            log "HUD arrows: ended 5 times in a row within 60 s (last exit $rc): left off until the service starts again"
+            return 0
+        fi
+        log "HUD arrows: ended (exit $rc), started again in 10 s"
+        sleep 10
+    done
+}
+
 stop() {
     log "stopping"
     [ -n "$copier" ] && kill $copier 2>/dev/null
+    if [ -n "$hud" ]; then   # the keeper first (it would start it again), then the program: it clears what it drew
+        kill $hud 2>/dev/null
+        for p in $(pidof entryevo-guidance-forwarder); do kill $p 2>/dev/null; done
+    fi
     [ -n "$child" ] && kill $child 2>/dev/null
     i=0
     while [ -n "$child" ] && [ -d /proc/$child ] && [ $i -lt 15 ]; do
@@ -192,6 +227,10 @@ idle
 rm -f $R/stopped $R/copy-logs $R/copy-result
 copier &
 copier=$!
+if [ -f $V/hud ] && [ -x $HUD ]; then
+    hud_keeper &
+    hud=$!
+fi
 leftovers
 guard_off
 firewall_undo
