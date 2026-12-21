@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 DeathWalkeR
 #
-# Started by entry-carplay.service (listed in ResetManager's blacklist: a fault of ours does not restart the unit).
+# Started by entry-carplay.service (Restart=no). It is not in ResetManager's blacklist (/usr/local/etc/RSTM_BlackList.conf,
+# not changed): ResetManager watches every systemd unit and acts when one enters "failed", so this script ends with exit 0
+# when it is stopped, and entry_carplay and the HUD arrows' program are its children, not units: their ends never fail
+# the unit.
 # BusyBox sh only (no tail, wc, sed, awk, cut, nohup on the EntryEvo).
 #   - waits for an Apple USB device, and for the unit to have been up 60 s;
 #   - keeps DDPServer from opening the iPhone while CarPlay runs (a udev rule in RAM, as Entry CarPlay Test does);
