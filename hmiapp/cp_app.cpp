@@ -502,7 +502,9 @@ bool onGearChanged(void*, const bmw::BasicString<unsigned short>& value) {
         }
         alog("CDS driving.gear = '%s' -> gear %d", text, gear);
         g_gear = gear;
-        if (gear == kReverseGear && !g_reverse) {
+        // at every change into R, also when CarPlay was told before and not yet "drive": the driver may have brought it
+        // back meanwhile (the controller held 2 s, which this app does not see); told twice, the service keeps it hidden
+        if (gear == kReverseGear) {
             g_reverse = true;
             sendCommand("reverse");
         }
@@ -621,8 +623,9 @@ void statusRun(void*) {
         if (strcmp(state, g_lastState)) {
             alog("CarPlay: %s -> %s", g_lastState[0] ? g_lastState : "-", state);
             // CarPlay came on the screen with the reverse gear already in (the iPhone plugged in, or the session
-            // started, in R): the gear's change was before, so the camera is asked for here
-            if (!strcmp(state, "shown") && g_gear == kReverseGear && !g_reverse) {
+            // started, in R): the gear's change was before, so the camera is asked for here. Not only when g_reverse is
+            // off: the gear's change set it, though no session was there to read its "reverse"
+            if (!strcmp(state, "shown") && g_gear == kReverseGear) {
                 g_reverse = true;
                 alog("CarPlay on the screen in reverse gear: CarPlay hidden for the camera");
                 sendCommand("reverse");
