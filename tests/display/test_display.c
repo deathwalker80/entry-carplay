@@ -1,6 +1,7 @@
 /* host test of cp_display_evo.c under qemu-arm with fake car libraries and a fake LayerManagerControl */
 #include <stdarg.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -26,7 +27,7 @@ int main(int argc, char** argv)
         g_opt.width = (int)w;
         g_opt.height = (int)h;
         say("TEST: helper %ux%u from %d", w, h, g_opt.margin_x);
-        return display_pipe(w, h) ? 1 : 0;
+        { const int ended = display_pipe(w, h); return ended < 0 ? 1 : ended; }
     }
     if (argc > 1 && !strcmp(argv[1], "size")) {   /* test_display size: the screen's size, read only */
         unsigned w = 0, h = 0;
@@ -40,6 +41,14 @@ int main(int argc, char** argv)
         if (display_child_open(getenv("WIDTH") ? (unsigned)atoi(getenv("WIDTH")) : 800, 480)) { say("TEST: display_child_open failed"); return 1; }
         for (i = 0; i < frames; ++i)
             display_child_au(params, sizeof params, i % 30 ? other : key, i % 30 ? sizeof other : sizeof key, i % 30 == 0);
+        if (getenv("FAKE_ABORT")) {   /* the decoder gives up: the helper ends by itself and says why */
+            for (i = 0; i < 300 && !display_child_gave_up(); ++i)
+                usleep(10000);
+            if (i == 300) { say("TEST: no give up"); return 1; }
+            say("TEST: the decoder gave up");
+            if (display_child_open(800, 480)) { say("TEST: no second decoder"); return 1; }
+            display_child_au(params, sizeof params, key, sizeof key, 1);
+        }
         display_child_close();
         say("TEST: done");
         return 0;

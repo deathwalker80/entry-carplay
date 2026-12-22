@@ -31,6 +31,7 @@ static pthread_t g_thread;
 static int g_on, g_listen = -1, g_conn = -1;
 static pthread_mutex_t g_vis = PTHREAD_MUTEX_INITIALIZER;   /* the picture: shown or hidden */
 static volatile int g_hidden;
+static int g_replaced;                 /* decoders replaced since the picture was last asked for (g_vis) */
 /* The iPhone ended the picture's stream while the head unit had its own screen (car icon, bench 0.0.17: TEARDOWN of
  * stream 110 after the changeModes): the controller is still read, for its push held 2 s, until a new stream comes. */
 static volatile int g_away;
@@ -285,6 +286,40 @@ static void* screen_thread(void* arg)
     return 0;
 }
 
+/* The decoder can give its stream up (the reversing camera uses the same hardware) and then takes nothing more: a new
+ * one is started and a key frame asked for (Jiraiya43's change #448 found this for Android Auto). At most MAX_DECODERS
+ * times until the picture is asked for again, 5 s apart after the first: never a loop. */
+#define MAX_DECODERS 5
+static void* decoder_watch(void* arg)
+{
+    long long due = 0, last = 0;
+    (void)arg;
+    while (!g_stop) {
+        int asked = 0;
+        sleep_ms(200);
+        pthread_mutex_lock(&g_vis);
+        if (!g_on || g_hidden)
+            due = 0;   /* closed or hidden: the next show starts a new decoder anyway */
+        else if (display_child_gave_up()) {
+            if (g_replaced < MAX_DECODERS) {
+                due = ms_now() + (g_replaced && ms_now() - last < 30000 ? 5000 : 0);
+                say("screen: the decoder gave up: a new one");
+            } else
+                say("screen: the decoder gave up again: no picture until CarPlay is shown again");
+        }
+        if (due && ms_now() >= due) {
+            due = 0;
+            ++g_replaced;
+            last = ms_now();
+            asked = !display_child_open((unsigned)g_opt.width, (unsigned)g_opt.height);
+        }
+        pthread_mutex_unlock(&g_vis);
+        if (asked)
+            airplay_key_frame();
+    }
+    return 0;
+}
+
 int screen_open(const unsigned char key[32], unsigned short* port)
 {
     if (g_on)
@@ -301,6 +336,15 @@ int screen_open(const unsigned char key[32], unsigned short* port)
             say("screen: %s: %s", g_opt.dump, strerror(errno));
     }
     signal(SIGPIPE, SIG_IGN);
+    if (g_opt.display) {
+        static int watching;
+        pthread_t t;
+        g_replaced = 0;
+        if (!watching && !pthread_create(&t, 0, decoder_watch, 0)) {
+            pthread_detach(t);
+            watching = 1;
+        }
+    }
     if (g_opt.display && display_child_open((unsigned)g_opt.width, (unsigned)g_opt.height))
         say("screen: no picture on the head unit's screen (see display: lines); the stream goes on");
     else if (g_opt.display) {   /* the touchscreen and the controller to CarPlay while its picture is on the screen */
@@ -341,6 +385,7 @@ void screen_hide(void)
     g_hidden = 1;
     display_child_close();
     pthread_mutex_unlock(&g_vis);
+    volume_bar_hide();
     if (g_opt.touch)
         touch_stop();
     if (g_opt.knob)
@@ -362,6 +407,7 @@ void screen_show(void)
         return;
     }
     g_hidden = 0;
+    g_replaced = 0;
     pthread_mutex_unlock(&g_vis);
     if (g_opt.touch)
         touch_start();
@@ -376,6 +422,11 @@ void screen_show(void)
 int screen_hidden(void)
 {
     return g_hidden || g_away;
+}
+
+int screen_picture(void)
+{
+    return g_on && g_opt.display && !screen_hidden();
 }
 
 /* The iPhone ended the picture's stream (TEARDOWN of stream 110). If the head unit has its own screen (car icon), the

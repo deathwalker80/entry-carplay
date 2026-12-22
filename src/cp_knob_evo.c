@@ -335,6 +335,61 @@ static void connection_master(uint16_t fkt, uint32_t op, const uint8_t* data, ui
     say("audio routes: ConnectionMaster function 0x%03x operation 0x%x, %u bytes:%s", fkt, (unsigned)op, len, line);
 }
 
+static void queue(const char* line);
+
+/* ---- the volume bar over CarPlay, and the radio panel's previous / next keys ---- */
+
+#define FB_AUDIO_MASTER 0x20   /* the level: 0xC08 (cp_volume.c) */
+#define FB_CENTRE 0x15         /* instance 0x0C the centre stack: 0xC04 the audio knob pressed, 0xC07 1 previous, */
+#define CENTRE_INST 0x0c       /* 2 next, 0 released (oguzkarcan's change #47, seen on an F20) */
+
+static struct volume_state g_volume;
+static int g_panel_key;   /* the panel's key held, as sent to CarPlay (0: none) */
+
+static void volume_word(int pct)
+{
+    const int word = airplay_in_call() ? VOL_PHONE : audio_prompt_sounding() ? VOL_NAVIGATION : VOL_ENTERTAINMENT;
+    if (screen_picture())   /* else iDrive's own screen and bar */
+        volume_bar_show(pct, word, g_volume.muted);
+}
+
+static void volume_message(const uint8_t* data, uint16_t len)
+{
+    int pct;
+    if (volume_feed(&g_volume, data, len, ms_now(), &pct))
+        volume_word(pct);
+}
+
+static void centre_message(uint16_t fkt, const uint8_t* data, uint16_t len)
+{
+    char l[24];
+    int pct, key;
+    if (!len)
+        return;
+    if (fkt == 0xc04 && data[0] == 1) {
+        if (volume_mute(&g_volume, &pct))
+            volume_word(pct);
+        return;
+    }
+    if (fkt != 0xc07 || data[0] > 2)
+        return;
+    key = data[0] == 1 ? 88 : data[0] == 2 ? 87 : 0;   /* previous, next (cp_input.c's media keys) */
+    if (key && !source_held(0))   /* the radio or another source plays: the panel's keys are its own */
+        key = 0;
+    if (key == g_panel_key)
+        return;
+    if (g_panel_key) {
+        snprintf(l, sizeof(l), "K %d 0", g_panel_key);
+        queue(l);
+    }
+    if (key) {
+        snprintf(l, sizeof(l), "K %d 1", key);
+        queue(l);
+        say("knob: radio panel %s: to CarPlay", key == 87 ? "next" : "previous");
+    }
+    g_panel_key = key;
+}
+
 /* ---- reading ---- */
 
 static pthread_t g_thread;
@@ -547,6 +602,16 @@ static void message(void* msg, void* user)
         connection_master(fkt, op, data, len);
         return;
     }
+    if (b[2] == FB_AUDIO_MASTER && b[3] == 0x00) {
+        if (fkt == 0xc08 && op == 0xc)
+            volume_message(data, len);
+        return;
+    }
+    if (b[2] == FB_CENTRE && b[3] == CENTRE_INST) {
+        if (op == 0xc)
+            centre_message(fkt, data, len);
+        return;
+    }
     if (b[2] != FB_CONTROLLER)
         return;
     /* every message but the turns (those: the first 12), 400 at most: which function brings the push and the keys
@@ -570,6 +635,7 @@ static void* knob_thread(void* arg)
     static const uint8_t INSTANCES[] = {0x01, 0x03, 0x05};   /* NavStartup 01, HmiMain3D 03 and 05 (Jiraiya43) */
     uint8_t registered[3];
     int nreg = 0, fd = -1, older = 0, rc, cm_registered = 0, sasm_registered = 0;
+    int volume_registered = 0, centre_registered = 0;
     long long table_at = 0;
     unsigned i;
     long long asked;
@@ -600,6 +666,23 @@ static void* knob_thread(void* arg)
          * them only to a shadow of F3.08 (car 2026-12-11: no answer seen in 3 s without it, three times) */
         sasm_registered = linked() && !V.shadow_register(0xf3, 0x08);
         say("knob: copy of the audio stream manager (f3.08): %s", sasm_registered ? "on" : "refused");
+    }
+    {   /* the volume level and the radio panel's keys: copies, and reads that change nothing (vmostd forwards a status
+         * only once it was asked for; the car refuses this read of the level and then sends each change all the same) */
+        static const uint8_t record[2] = {1, 0};
+        volume_registered = linked() && !V.shadow_register(FB_AUDIO_MASTER, 0x00);
+        centre_registered = linked() && !V.shadow_register(FB_CENTRE, CENTRE_INST);
+        say("knob: copy of the volume level (20.00): %s; of the radio panel (15.0c): %s",
+            volume_registered ? "on" : "refused", centre_registered ? "on" : "refused");
+        volume_reset(&g_volume, ms_now());
+        g_panel_key = 0;
+        if (volume_registered)
+            say("knob: read of 20.00 function 0xc08: %s",
+                get_fb(FB_AUDIO_MASTER, 0x00, 0xc08, record, 2) ? "refused" : "sent");
+        if (centre_registered) {
+            get_fb(FB_CENTRE, CENTRE_INST, 0xc04, 0, 0);
+            get_fb(FB_CENTRE, CENTRE_INST, 0xc07, 0, 0);
+        }
     }
     if (nreg) {
         static const uint16_t F[] = {0xc46, 0xc47, 0xc4f};
@@ -663,6 +746,10 @@ static void* knob_thread(void* arg)
         V.shadow_deregister(FB_CONNECTION_MASTER, 0x00);
     if (sasm_registered && linked())
         V.shadow_deregister(0xf3, 0x08);
+    if (volume_registered && linked())
+        V.shadow_deregister(FB_AUDIO_MASTER, 0x00);
+    if (centre_registered && linked())
+        V.shadow_deregister(FB_CENTRE, CENTRE_INST);
     if (linked())
         V.disconnect();   /* once, and only while the library still holds the connection */
     V.open = 0;

@@ -7,7 +7,9 @@ int display_child_open(unsigned w, unsigned h) { (void)w; (void)h; return -1; }
 void display_child_au(const unsigned char* p, unsigned pn, const unsigned char* au, unsigned an, int key)
 { (void)p; (void)pn; (void)au; (void)an; (void)key; }
 void display_child_close(void) {}
+int display_child_gave_up(void) { return 0; }
 void knob_forward(int on) { (void)on; }
+void volume_bar_hide(void) {}
 void knob_start(void) {}
 void knob_stop(void) {}
 int source_held(int which) { (void)which; return 0; }

@@ -1040,6 +1040,13 @@ void airplay_audio_taken(void)
     send_simple("changeModes", p);
 }
 
+static volatile int g_call;   /* a phone call on CarPlay: the volume bar says so */
+
+int airplay_in_call(void)
+{
+    return g_call;
+}
+
 void airplay_screen_back(void)
 {
     struct bp* p;
@@ -1265,6 +1272,7 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
             s->audio[type - 100] = 1;
             if (type == 100) {   /* a phone call: no source change taken for iDrive's own (cp_source_evo.c) */
                 s->call = audio_type && !strcmp(audio_type, "telephony");
+                g_call = s->call;
                 source_call(s->call);
             }
             {
@@ -1307,6 +1315,7 @@ static void teardown(struct session* s, const struct bp* d)
         memset(s->audio, 0, sizeof(s->audio));
         if (s->call) {
             s->call = 0;
+            g_call = 0;
             source_call(0);
         }
         return;
@@ -1324,6 +1333,7 @@ static void teardown(struct session* s, const struct bp* d)
             s->audio[type - 100] = 0;
             if (type == 100 && s->call) {
                 s->call = 0;
+                g_call = 0;
                 source_call(0);
             }
         }

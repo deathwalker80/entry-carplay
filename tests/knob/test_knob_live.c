@@ -22,6 +22,11 @@ long long ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); 
 void input_line(const char* l) { if (nlines < 64) snprintf(lines[nlines++], 32, "%s", l); }
 static int backs;
 void airplay_screen_back(void) { ++backs; knob_forward(1); }
+static int bars, bar_pct, bar_word, bar_muted, in_call, prompting, on_screen = 1;
+int airplay_in_call(void) { return in_call; }
+int audio_prompt_sounding(void) { return prompting; }
+int screen_picture(void) { return on_screen; }
+void volume_bar_show(int pct, int word, int muted) { ++bars; bar_pct = pct; bar_word = word; bar_muted = muted; }
 int file_read(const char* path, void* buf, unsigned cap)
 {
     FILE* f = fopen(path, "rb");
@@ -89,9 +94,9 @@ int main(void)
     knob_start();
     usleep(300000);
     wfd = wfn();
-    check(*regs == 5 && *sends == 4, "three copies of the controller, one of the audio routing, one of the audio stream manager (f3.08) on, CCS35up and the routing table read");
+    check(*regs == 7 && *sends == 7, "the copies on (controller, routing, f3.08, volume level, radio panel); CCS35up, the routing table, the level and two keys read");
     usleep(2200000);
-    check(*sends == 6, "silent CCS35up: the older functions read too");
+    check(*sends == 9, "silent CCS35up: the older functions read too");
     {
         static const unsigned char r0[] = {1, 0x1d, 5, 0x10, 0x00, 0x1e, 0};   /* first position: the base */
         static const unsigned char r1[] = {1, 0x1d, 6, 0x10, 0x02, 0x1e, 0};   /* +2 */
@@ -115,7 +120,7 @@ int main(void)
     check(has("K 23 1") && has("K 23 0") && has("K 19 1") && has("K 19 0") && has("K 4 1") && has("K 4 0"),
           "push, tilt up, BACK to CarPlay");
     check(nlines == 8, "nothing from the protocol not kept, nothing twice");
-    check(*deregs == 5 && *discs == 1, "five copies given back, one disconnection");
+    check(*deregs == 7 && *discs == 1, "seven copies given back, one disconnection");
 
     /* CCS35up (a G controller): answers at once, the older protocol never read */
     nlines = 0;
@@ -130,7 +135,7 @@ int main(void)
         msg(3, 0xc47, c0, 7); msg(3, 0xc47, menu, 7); msg(3, 0xc47, rest, 7);
     }
     usleep(2300000);
-    check(*sends == 4, "CCS35up answered: the older protocol not read");
+    check(*sends == 7, "CCS35up answered: the older protocol not read");
     knob_stop();
     {
         int i;
@@ -139,7 +144,7 @@ int main(void)
     }
     check(has("R 65536 1") && has("K 23 1") && has("K 23 0") && has("K 21 1") && has("K 3 1") && has("K 3 0"),
           "CCS35up: turn, push, tilt left (clock 10), MENU down and up (4 = finger resting: up)");
-    check(*deregs == 5 && *discs == 1, "five copies given back, one disconnection");
+    check(*deregs == 7 && *discs == 1, "seven copies given back, one disconnection");
 
     /* CarPlay hidden: nothing to CarPlay; the push held 2 s brings it back, a short push does not */
     nlines = 0;
@@ -217,6 +222,37 @@ int main(void)
             msg2(0x03, 0x00, 0x053, 0xd, ack, 2);
         }
         check(source_held(0), "sound: 0x315 granted");
+        {   /* the volume level and the radio panel's keys, CarPlay the source playing */
+            static const unsigned char a[] = {1, 0, 20, 0, 60}, b[] = {1, 0, 30, 0, 60}, c[] = {1, 0, 36, 0, 60},
+                                       ph[] = {1, 0, 45, 25, 60}, one[] = {1}, two[] = {2}, none[] = {0};
+            knob_start();
+            usleep(1500000);
+            nlines = 0;
+            msg2(0x20, 0x00, 0xc08, 0xc, a, 5);
+            check(bars == 1 && bar_pct == 33 && bar_word == VOL_ENTERTAINMENT, "volume: a level shows the bar");
+            prompting = 1;
+            msg2(0x20, 0x00, 0xc08, 0xc, b, 5);
+            check(bars == 2 && bar_pct == 50 && bar_word == VOL_NAVIGATION, "volume: a prompt sounding: Navigation");
+            in_call = 1;
+            msg2(0x20, 0x00, 0xc08, 0xc, ph, 5);
+            check(bars == 3 && bar_word == VOL_PHONE, "volume: in a call: Phone call");
+            in_call = prompting = 0;
+            msg2(0x15, 0x0c, 0xc04, 0xc, one, 1);
+            msg2(0x15, 0x0c, 0xc04, 0xc, none, 1);
+            check(bars == 4 && bar_muted && bar_pct == 0, "volume: the audio knob pressed: muted");
+            on_screen = 0;
+            msg2(0x20, 0x00, 0xc08, 0xc, c, 5);
+            check(bars == 4, "volume: CarPlay off the screen: no bar (iDrive's own)");
+            on_screen = 1;
+            msg2(0x15, 0x0c, 0xc07, 0xc, two, 1);
+            msg2(0x15, 0x0c, 0xc07, 0xc, none, 1);
+            msg2(0x15, 0x0c, 0xc07, 0xc, one, 1);
+            msg2(0x15, 0x0c, 0xc07, 0xc, one, 1);
+            msg2(0x15, 0x0c, 0xc07, 0xc, none, 1);
+            check(nlines == 4 && has("K 87 1") && has("K 87 0") && has("K 88 1") && has("K 88 0"),
+                  "radio panel: next and previous to CarPlay, once each");
+            knob_stop();
+        }
         msg2(0x03, 0x00, 0xc03, 0xc, t315, 5);   /* 0x001 left: what 0x315 replaced */
         from = *sends;
         {   /* the session's end: 0x001 built again, then the table shows 0x315 gone */

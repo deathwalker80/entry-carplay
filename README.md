@@ -34,6 +34,10 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | Lino's bench (BMW, 6.5" 800x480, 0.1.13): the coding read (`size=1 res=1 ar=22 mini=0 full=0`, `CID_DISP_AR` 1.07), 142x80 mm told to the iPhone, CarPlay on the screen; not in a car yet |
 | iDrive bringing back its last source by itself early in a session (0.1.16, below) | **not tried yet** (bench or car) |
 | CarPlay's arrows on the factory HUD (0.1.17, the HUD box of Entry Plus, below) | the same program and patch worked in zukica's X1 F48 (HUD); started by our service from 0.1.17: **not tried yet** (bench or car; the bench has no HUD) |
+| Volume bar over CarPlay (0.2.0, issue #4): Entertainment, Navigation or Phone call, with the car's level | tested on a PC only: **not tried yet** on a bench or in a car |
+| Previous / next keys under the radio to CarPlay while it plays (0.2.0) | **not tried yet**; the car's codes were read on an F20 by a contributor of oguzkarcan's project |
+| Music back after the ignition is switched off and on in the same session (0.2.0) | **not tried yet** |
+| A new video decoder when the unit's one gives up, as with the reversing camera (0.2.0) | **not tried yet** |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car

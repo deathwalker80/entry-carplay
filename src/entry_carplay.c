@@ -250,7 +250,7 @@ int main(int argc, char** argv)
     int scan = 0, acp_only = 0, hold = 0, probe = 0, size_given = 0, mm_given = 0;
     const char* show = 0;
     const char* cid = 0;   /* --cid: the screen's coding, as the iDrive plugin read it (cp_panel.h) */
-    int show_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0, sniff_seconds = 0;
+    int show_pipe = 0, volume_pipe = 0, touch_seconds = 0, knob_seconds = 0, tone_seconds = 0, watch_seconds = 0, route_seconds = 0, sniff_seconds = 0;
     struct iap2_carplay cp;
     struct stream* carkit;
     char mac[20];
@@ -346,6 +346,8 @@ int main(int argc, char** argv)
             ++i;
         } else if (!strcmp(a, "--show-pipe"))
             show_pipe = 1;
+        else if (!strcmp(a, "--volume-pipe"))
+            volume_pipe = 1;
         else if (!strcmp(a, "--udev-hold"))
             hold = 1;
         else if (!strcmp(a, "--stop-after") && v && !strcmp(v, "acp")) {
@@ -440,8 +442,12 @@ int main(int argc, char** argv)
         return acp_probe() ? 0 : 1;
     if (show)
         return display_file(show, (unsigned)g_opt.width, (unsigned)g_opt.height, g_opt.seconds) ? 1 : 0;
-    if (show_pipe)
-        return display_pipe((unsigned)g_opt.width, (unsigned)g_opt.height) ? 1 : 0;
+    if (show_pipe) {
+        const int ended = display_pipe((unsigned)g_opt.width, (unsigned)g_opt.height);
+        return ended < 0 ? 1 : ended;   /* 3: the decoder gave up (display_child_gave_up) */
+    }
+    if (volume_pipe)
+        return volume_bar_pipe(g_opt.width, g_opt.height) ? 1 : 0;
     if (watch_seconds > 0)
         return vmost_watch(watch_seconds) ? 1 : 0;
     if (sniff_seconds > 0)
@@ -473,6 +479,7 @@ int main(int argc, char** argv)
             panel_plan_make(have ? &c : 0, g_opt.oem && !strcmp(g_opt.oem, "mini"), sw, sh,
                             mm_given ? g_opt.width_mm : 0, mm_given ? g_opt.height_mm : 0, &p);
             g_opt.screen_w = (int)sw;
+            volume_bar_screen((int)sw, (int)sh);
             g_opt.margin_x = (int)p.left;
             g_opt.width = (int)p.width;
             g_opt.height = (int)p.height;
@@ -547,6 +554,7 @@ int main(int argc, char** argv)
         r = iap2_run(carkit, &cp);
     g_stop = 1;
     screen_close();   /* the helper process and the touches end before this program: nothing of theirs comes after */
+    volume_bar_close();
     carkit_close();
     display_close();
     audio_stop();

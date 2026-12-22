@@ -58,6 +58,15 @@ as documentation only: no code of that project is included. Here the routing tab
 `assets/prova-schermo.h264`: a 4 s test clip (colour bars and the text "Entry CarPlay Test"), made for this project
 with ffmpeg (`smptehdbars` source, libx264).
 
+## The volume bar, the radio panel's keys, the decoder (`src/cp_volume.c`, `src/cp_volume_wl.c`)
+
+The code is this project's. Facts about the car's messages and behaviour come from the notes and public changes of:
+[NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) and
+[Jiraiya43](https://github.com/Jiraiya43/EntryNav2-Android-Auto) (the volume level `20.00.C08`, the bar's three words
+and size, the route refused with the ignition off, the decoder that gives up),
+[oguzkarcan](https://github.com/oguzkarcan/EntryNav2-CarPlay) (the radio panel's keys `15.0C.C07`). No code of theirs.
+The three words are drawn from DejaVu Sans (Bitstream Vera licence).
+
 ## Third-party software (fetched by `tools/prepare_deps.py`, fixed versions, not in this repository)
 
 - lwIP 2.2.1 (BSD-3-Clause), tag `STABLE-2_2_1_RELEASE`, commit `77dcd25a72509eb83f72b033d219b1d40cd8eb95`

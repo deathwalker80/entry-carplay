@@ -597,7 +597,8 @@ static void alsa_pump(void)
         /* the music's first sound asks 0x315, kept until the session ends (as CARPLAY: paused music keeps it); taken
          * by another source the driver picked: the iPhone told once, and asked again when the music sounds anew after
          * 2 s of silence (the driver pressed play in CarPlay) */
-        static int wanted, told, said_refused;
+        static int wanted, told, said_refused, had;
+        static long long refused_at;
         const int sounds = g_q[Q_MEDIA].last_loud && now - g_q[Q_MEDIA].last_loud < 300;
         /* a prompt or Siri whose own route the car refused or did not grant goes into the music's output: it asks
          * 0x315 too (Siri's 0x319 refused in zukica's X1 F48: with no music before, Siri was not heard) */
@@ -607,12 +608,24 @@ static void alsa_pump(void)
             wanted = 1;
             told = 0;
             said_refused = 0;
+            had = 0;
             source_want(0, 1);
             say("audio: %s: the car's route asked (0x315)", sounds ? "the music sounds" : "a prompt or Siri without its own route");
         }
+        if (wanted && source_held(0))
+            had = 1;
         if (wanted && !said_refused && source_refused(0)) {
             said_refused = 1;
+            refused_at = now;
             say("audio: the car did not give 0x315: CarPlay's music is not on the speakers this time");
+            if (had)   /* it was there and is gone (ignition off): the iPhone pauses, and play asks again */
+                airplay_audio_taken();
+        }
+        /* refused: asked again when the music sounds anew after 2 s of silence, as when another source took it */
+        if (wanted && said_refused && !sounds && !fallback && now - refused_at > 2000
+            && now - g_q[Q_MEDIA].last_loud > 2000) {
+            wanted = 0;
+            source_want(0, 0);
         }
         if (wanted && source_taken(0)) {
             if (!told) {
@@ -910,6 +923,17 @@ int audio_start(void)
     }
     g_running = 1;
     return 0;
+}
+
+int audio_prompt_sounding(void)
+{
+    const long long now = ms_now();
+    int r;
+    pthread_mutex_lock(&g_m);
+    r = (g_q[Q_PROMPT].last_loud && now - g_q[Q_PROMPT].last_loud < 3000)
+        || (g_q[Q_SPEECH].last_loud && now - g_q[Q_SPEECH].last_loud < 3000);
+    pthread_mutex_unlock(&g_m);
+    return r;
 }
 
 void audio_stop(void)

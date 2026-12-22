@@ -67,5 +67,9 @@ grep -q "set surface 2126512129 destination region 0 0 800 480" /tmp/fakeivi/cal
 fresh; MARGIN=44 WIDTH=711 LD_LIBRARY_PATH=$PWD/libn ./test_display_native pipe 30 > out.txt 2>&1
 grep -q "TEST: helper 711x480 from 44" out.txt && grep -q "set surface 2126512129 destination region 44 0 711 480" /tmp/fakeivi/calls.log
 check $? "helper, MINI 6.5 inch: the left edge passed on, 711 from 44 (the session's way)"
+fresh; FAKE_ABORT=10 LD_LIBRARY_PATH=$PWD/libn ./test_display_native pipe 20 > out.txt 2>&1
+grep -q "TEST: the decoder gave up" out.txt && grep -q "TEST: done" out.txt \
+    && [ "$(grep -c "the picture is on the screen" out.txt)" = 2 ] && [ "$(cat /tmp/fakeivi/order)" = "0 4000" ]
+check $? "the decoder gives up (event 7): the helper ends, a second one shows the picture, render order restored"
 [ $fail = 0 ] && echo "DISPLAY TEST OK"
 exit $fail

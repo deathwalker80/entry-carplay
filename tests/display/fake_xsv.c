@@ -37,6 +37,7 @@ int xsv_decode_video_frame(void* h, int fd, uint32_t n)
     (void)h;
     if (n < 5) return -1;
     ++frames;
+    if (getenv("FAKE_ABORT") && frames == (unsigned long)atoi(getenv("FAKE_ABORT"))) { int a[5] = {7, 1, 0, 0, 0}; write(p[1], a, sizeof a); }
     if (!getenv("FAKE_NO_EVENTS")) write(p[1], ev, sizeof ev);
     return 0;
 }

@@ -98,6 +98,8 @@ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t g_events;
 static int g_events_on, g_on, g_shown, g_attached, g_top_first, g_drm = -1, g_have_key;
 static volatile int g_events_stop;
+static volatile int g_aborted;   /* the decoder gave its stream up: only a new one plays again */
+#define GAVE_UP 3                /* the helper's exit status then */
 static void* g_dev;
 static void* g_h;
 static struct buf g_buf[BUFS];
@@ -284,6 +286,60 @@ static void read_flip(void)
     say("display: compositor render order: %s", g_top_first ? "first on top (flipped)" : "last on top");
 }
 
+/* ---- the volume bar's surface (cp_volume_wl.c, in its own process): placed on top while it shows ---- */
+
+/* before the surface is made: LayerManagerControl there, the layer visible, the id free */
+int display_bar_ready(uint32_t id)
+{
+    unsigned w = 0, h = 0;
+    setenv("XDG_RUNTIME_DIR", "/run/system/0", 0);
+    setenv("WAYLAND_DISPLAY", "wayland-0", 0);
+    if (find_lmc() || layer_visible(LAYER_ID, &w, &h) || surface_exists(id))
+        return -1;
+    read_flip();
+    return 0;
+}
+
+/* the surface's id taken out of the layer's list, or put on top of it */
+static int bar_order(uint32_t id, int on)
+{
+    uint32_t ids[MAX_ORDER], order[MAX_ORDER];
+    unsigned n = 0, k = 0, i;
+    if (render_order(LAYER_ID, ids, MAX_ORDER, &n) || n + 1 > MAX_ORDER)
+        return -1;
+    if (on && g_top_first)
+        order[k++] = id;
+    for (i = 0; i < n; ++i)
+        if (ids[i] != id)
+            order[k++] = ids[i];
+    if (on && !g_top_first)
+        order[k++] = id;
+    return set_order(LAYER_ID, order, k);
+}
+
+int display_bar_place(uint32_t id, int x, int y, int w, int h)
+{
+    char s[16], xs[16], ys[16], ws[16], hs[16];
+    hex(s, sizeof(s), id);
+    snprintf(xs, sizeof(xs), "%d", x);
+    snprintf(ys, sizeof(ys), "%d", y);
+    snprintf(ws, sizeof(ws), "%d", w);
+    snprintf(hs, sizeof(hs), "%d", h);
+    lmc(0, 0, "set", "surface", s, "source", "region", "0", "0", ws, hs);
+    lmc(0, 0, "set", "surface", s, "destination", "region", xs, ys, ws, hs);
+    if (bar_order(id, 1))
+        return -1;
+    return lmc(0, 0, "set", "surface", s, "visibility", "1", 0, 0, 0, 0);
+}
+
+void display_bar_remove(uint32_t id)
+{
+    char s[16];
+    hex(s, sizeof(s), id);
+    lmc(0, 0, "set", "surface", s, "visibility", "0", 0, 0, 0, 0);
+    bar_order(id, 0);
+}
+
 /* ---- the libraries ---- */
 
 static void* sym(void* lib, const char* name, int* missing)
@@ -361,9 +417,12 @@ static void* events(void* arg)
             pthread_mutex_unlock(&g_m);
         } else if (ev[0] == 1)
             say("display: decoder playing");
-        else if (ev[0] == 5 || ev[0] == 6 || ev[0] == 7)
+        else if (ev[0] == 5 || ev[0] == 6 || ev[0] == 7) {
             say("display: decoder event %d (%s), code %d", ev[0],
                 ev[0] == 5 ? "error" : ev[0] == 6 ? "watchdog" : "aborted", ev[1]);
+            if (ev[0] == 7)   /* XSV_EVENT_ABORTED: seen with the reversing camera, on the same hardware */
+                g_aborted = 1;
+        }
         else if (ev[0] == 2)
             say("display: decoder stopped");
     }
@@ -536,6 +595,7 @@ int display_open(unsigned w, unsigned h)
         return -1;
     }
     g_events_stop = 0;
+    g_aborted = 0;
     g_events_on = !pthread_create(&g_events, 0, events, 0);
     g_on = 1;
     g_have_key = 0;
@@ -785,7 +845,7 @@ static int read_all(int fd, unsigned char* p, size_t n)
         pf.fd = fd;
         pf.events = POLLIN;
         pf.revents = 0;
-        if (g_stop)
+        if (g_stop || g_aborted)
             return -1;
         if (poll(&pf, 1, 200) <= 0)
             continue;
@@ -926,5 +986,19 @@ int display_pipe(unsigned w, unsigned h)
     free(au);
     say("display: helper: %llu pictures read, stream ended", n);
     display_close();
-    return 0;
+    return g_aborted ? GAVE_UP : 0;
+}
+
+/* 1, once: the helper ended because its decoder gave up (a new one can be started) */
+int display_child_gave_up(void)
+{
+    int st = 0;
+    if (g_child <= 0 || waitpid(g_child, &st, WNOHANG) != g_child)
+        return 0;
+    g_child = -1;
+    if (g_pipe >= 0) {
+        close(g_pipe);
+        g_pipe = -1;
+    }
+    return WIFEXITED(st) && WEXITSTATUS(st) == GAVE_UP;
 }

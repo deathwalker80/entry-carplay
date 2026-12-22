@@ -106,6 +106,7 @@ struct route {
     int taken;                 /* left the table for another source (the driver's choice) */
     int stopped;               /* refused, unanswered or taken by another source: not asked until wanted anew */
     int absent;                /* refused as a connection this car does not have (ErrorCode 0x07): never asked again */
+    int ever;                  /* granted before in this run: a later 0x07 is the car's state, not a missing route */
     uint16_t handle, target;   /* the request in flight: its handle (0: not taken by vmostd yet), what it is about */
     uint16_t fkt;
     long long since;
@@ -646,6 +647,7 @@ static void cm_message(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n, 
     if (r->phase == R_ASKING) {
         if (op == OP_RESULTACK) {
             r->phase = R_HELD;
+            r->ever = 1;
             S.held[k] = 1;
             S.refused[k] = 0;
             slog("0x%03x granted after %lld ms: CarPlay's %s on the car's speakers", CONN[k], now - r->since, WHAT[k]);
@@ -659,8 +661,10 @@ static void cm_message(uint16_t fkt, uint32_t op, const uint8_t* d, unsigned n, 
             r->phase = R_IDLE;
             r->stopped = 1;
             S.refused[k] = 1;
-            /* ErrorInfo [01 = parameter 1][the connection]: the connection itself is unknown to this car */
-            r->absent = code == 0x07 && n >= 6 && d[3] == 0x01 && ((d[4] << 8) | d[5]) == CONN[k];
+            /* ErrorInfo [01 = parameter 1][the connection]: the connection itself is unknown to this car. Not so for a
+             * route granted before: with the ignition off the car drops every connection and answers the same
+             * (Jiraiya43's G20, its change #447) */
+            r->absent = !r->ever && code == 0x07 && n >= 6 && d[3] == 0x01 && ((d[4] << 8) | d[5]) == CONN[k];
             slog("0x%03x refused by the car after %lld ms: %s%s (ErrorCode 0x%02x %s)%s", CONN[k], now - r->since,
                  op == OP_ERROR ? "Error" : "ErrorAck", h, code, err_name(code),
                  r->absent ? ": not in this car's audio manager, not asked again" : "");

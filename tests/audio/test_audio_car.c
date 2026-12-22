@@ -33,10 +33,10 @@ void source_want(int w, int on)
         ++wants[w];
     want_at[w] = on ? ms_now() : 0;
 }
-static volatile int taken0, told;
-int source_held(int w) { return want_at[w] && ms_now() - want_at[w] > 300 && !(w == 1 && deny_prompts) && !(w == 0 && taken0); }
+static volatile int taken0, told, refused0;
+int source_held(int w) { return want_at[w] && ms_now() - want_at[w] > 300 && !(w == 1 && deny_prompts) && !(w == 0 && (taken0 || refused0)); }
 int source_taken(int w) { return w == 0 && taken0 && want_at[0]; }
-int source_refused(int w) { return (w == 1 && refuse_prompts && want_at[1]) || (w == 2 && refuse_siri && want_at[2]); }
+int source_refused(int w) { return (w == 0 && refused0 && want_at[0]) || (w == 1 && refuse_prompts && want_at[1]) || (w == 2 && refuse_siri && want_at[2]); }
 void airplay_audio_taken(void) { ++told; }
 
 struct fake_out { char name[32]; unsigned long long frames, crossings, loud; int peak; unsigned rate, ch, opens; };
@@ -227,6 +227,20 @@ int main(int argc, char** argv)
         check(!want_at[0], "silent 2 s while taken: the route no longer wanted");
         send_tone(dp, 48000, 2, 1000, 0.5, 0.5);
         check(want_at[0] && wants[0] == w + 1, "the music sounds again (play in CarPlay): 0x315 asked again");
+    }
+    /* the music's route refused after it was held (the ignition off): the iPhone told, the route given up after 2 s of
+     * silence, asked again when the music sounds again */
+    {
+        const int t = told, w = wants[0];
+        send_tone(dp, 48000, 2, 1000, 0.5, 0.5);
+        refused0 = 1;
+        send_tone(dp, 48000, 2, 1000, 0.5, 0.5);
+        check(told == t + 1 && wants[0] == w, "refused after it was held: the iPhone told once");
+        send_tone(dp, 48000, 2, 1000, 0.0, 2.8);
+        check(!want_at[0], "silent 2 s after the refusal: the route no longer wanted");
+        refused0 = 0;
+        send_tone(dp, 48000, 2, 1000, 0.5, 0.8);
+        check(want_at[0] && wants[0] == w + 1, "the music sounds again: 0x315 asked again");
     }
     audio_stop();
     check(stops == 1 && !want_at[0], "audio off: the music's route given back, the source stopped");

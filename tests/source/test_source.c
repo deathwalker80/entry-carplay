@@ -377,8 +377,28 @@ int main(void)
     source_tick(30100);
     check(nsent == b + 1 && sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x1a, "a build vmostd did not take is sent again");
 
+    /* the same answer for a route granted before in this run: the ignition off, not a missing connection (Jiraiya43's
+     * change #447): asked again at the next prompt */
+    handle_of(b, h);
+    {
+        uint8_t e[6] = {h[0], h[1], 0x07, 0x01, 0x03, 0x1a};
+        in(0x0101, 0x03, 0x00, 0x053, 0x9, e, 6, 30150);
+    }
+    check(source_refused(1) && !source_held(1) && !source_busy(), "0x31A granted before, now ErrorCode 07: refused");
+    source_want(1, 0);
+    source_tick(30200);
+    source_want(1, 1);
+    b = nsent;
+    source_tick(30300);
+    check(nsent == b + 1 && sent[b].m.fkt == 0x053 && sent[b].d[3] == 0x1a, "granted before: asked again at the next prompt");
+
     /* oguzkarcan's car (EntryNav2 without CarPlay): 0x31A refused with ErrorCode 07, ErrorInfo 01 03 1a: the connection
      * is not in this car; never asked again, the sound told at once each time */
+    source_init(fake_send);   /* a run in which it was never granted */
+    source_want(1, 1);
+    b = nsent;
+    source_tick(30100);
+    check(nsent == b + 1 && sent[b].d[3] == 0x1a, "a new run: 0x31A asked");
     handle_of(b, h);
     {
         uint8_t e[6] = {h[0], h[1], 0x07, 0x01, 0x03, 0x1a};

@@ -164,6 +164,7 @@ int display_file(const char* path, unsigned w, unsigned h, int seconds);   /* --
 int display_child_open(unsigned w, unsigned h);
 void display_child_au(const unsigned char* params, unsigned pn, const unsigned char* au, unsigned an, int key);
 void display_child_close(void);
+int display_child_gave_up(void);
 int display_pipe(unsigned w, unsigned h);   /* --show-pipe: access units from stdin (display_child_open's helper) */
 
 /* ---- cp_screen.c ---- */
@@ -283,6 +284,34 @@ void source_read_table(void);
 void source_input(long long at, int to_idrive);
 void source_screen(long long at);
 void source_call(int on);
+
+int display_bar_ready(uint32_t surface);   /* the volume bar's surface: on top of the layer while it shows */
+int display_bar_place(uint32_t surface, int x, int y, int w, int h);
+void display_bar_remove(uint32_t surface);
+
+/* ---- cp_volume.c, cp_volume_wl.c: the volume bar over CarPlay's picture ---- */
+enum { VOL_ENTERTAINMENT, VOL_NAVIGATION, VOL_PHONE };
+struct volume_state {
+    long long asked;
+    int known, level, min, max, muted;
+};
+struct volume_box {
+    double s;
+    int x, y, w, h;
+};
+void volume_reset(struct volume_state* v, long long now);
+int volume_feed(struct volume_state* v, const unsigned char* p, unsigned n, long long now, int* pct);
+int volume_mute(struct volume_state* v, int* pct);
+void volume_layout(int screen_w, int screen_h, struct volume_box* b);
+void volume_paint(uint32_t* px, const struct volume_box* b, int pct, int word, int muted);
+void volume_bar_screen(int w, int h);
+void volume_bar_show(int pct, int word, int muted);
+void volume_bar_hide(void);
+void volume_bar_close(void);
+int volume_bar_pipe(int w, int h);   /* --volume-pipe: the bar's own process */
+int screen_picture(void);            /* CarPlay's picture is on the screen */
+int audio_prompt_sounding(void);     /* a prompt or Siri sounded in the last 3 s */
+int airplay_in_call(void);
 
 /* ---- cp_knob_evo.c: the EntryEvo's iDrive controller (vMOST, FBlock 0xE5) ---- */
 
