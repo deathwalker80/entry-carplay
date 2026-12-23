@@ -94,9 +94,9 @@ int main(void)
     knob_start();
     usleep(300000);
     wfd = wfn();
-    check(*regs == 7 && *sends == 7, "the copies on (controller, routing, f3.08, volume level, radio panel); CCS35up, the routing table, the level and two keys read");
+    check(*regs == 8 && *sends == 12, "the copies on (controller, routing, f3.08, volume level, radio panel, wheel); CCS35up, the routing table, the level, two keys and five of the wheel read");
     usleep(2200000);
-    check(*sends == 9, "silent CCS35up: the older functions read too");
+    check(*sends == 14, "silent CCS35up: the older functions read too");
     {
         static const unsigned char r0[] = {1, 0x1d, 5, 0x10, 0x00, 0x1e, 0};   /* first position: the base */
         static const unsigned char r1[] = {1, 0x1d, 6, 0x10, 0x02, 0x1e, 0};   /* +2 */
@@ -120,7 +120,7 @@ int main(void)
     check(has("K 23 1") && has("K 23 0") && has("K 19 1") && has("K 19 0") && has("K 4 1") && has("K 4 0"),
           "push, tilt up, BACK to CarPlay");
     check(nlines == 8, "nothing from the protocol not kept, nothing twice");
-    check(*deregs == 7 && *discs == 1, "seven copies given back, one disconnection");
+    check(*deregs == 8 && *discs == 1, "eight copies given back, one disconnection");
 
     /* CCS35up (a G controller): answers at once, the older protocol never read */
     nlines = 0;
@@ -135,7 +135,7 @@ int main(void)
         msg(3, 0xc47, c0, 7); msg(3, 0xc47, menu, 7); msg(3, 0xc47, rest, 7);
     }
     usleep(2300000);
-    check(*sends == 7, "CCS35up answered: the older protocol not read");
+    check(*sends == 12, "CCS35up answered: the older protocol not read");
     knob_stop();
     {
         int i;
@@ -144,7 +144,7 @@ int main(void)
     }
     check(has("R 65536 1") && has("K 23 1") && has("K 23 0") && has("K 21 1") && has("K 3 1") && has("K 3 0"),
           "CCS35up: turn, push, tilt left (clock 10), MENU down and up (4 = finger resting: up)");
-    check(*deregs == 7 && *discs == 1, "seven copies given back, one disconnection");
+    check(*deregs == 8 && *discs == 1, "eight copies given back, one disconnection");
 
     /* CarPlay hidden: nothing to CarPlay; the push held 2 s brings it back, a short push does not */
     nlines = 0;
@@ -251,6 +251,33 @@ int main(void)
             msg2(0x15, 0x0c, 0xc07, 0xc, none, 1);
             check(nlines == 4 && has("K 87 1") && has("K 87 0") && has("K 88 1") && has("K 88 0"),
                   "radio panel: next and previous to CarPlay, once each");
+            {   /* the thumbwheel */
+                static const unsigned char n1[] = {0x7d}, n2[] = {0x7e}, rest[] = {0x7f}, noinfo[] = {0xff}, pv[] = {0x81};
+                nlines = 0;
+                msg2(0x15, 0x02, 0xc30, 0xc, rest, 1);
+                msg2(0x15, 0x02, 0xc30, 0xc, noinfo, 1);
+                check(nlines == 0, "wheel: at rest and no information: nothing");
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                msg2(0x15, 0x02, 0xc30, 0xc, rest, 1);
+                msg2(0x15, 0x02, 0xc30, 0xc, n2, 1);
+                check(nlines == 2 && has("K 87 1") && has("K 87 0"), "wheel: one turn, several statuses: next once");
+                usleep(450000);
+                nlines = 0;
+                msg2(0x15, 0x02, 0xc30, 0xc, pv, 1);
+                check(nlines == 2 && has("K 88 1") && has("K 88 0"), "wheel: still, then the other way: previous");
+                usleep(450000);
+                nlines = 0;
+                in_call = 1;
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                in_call = 0;
+                check(nlines == 0, "wheel: in a call: nothing");
+                usleep(450000);
+                msg2(0x15, 0x02, 0x400, 0xc, one, 1);
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                usleep(450000);
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                check(nlines == 0, "wheel: after the phone button it scrolls the car's list: nothing");
+            }
             knob_stop();
         }
         msg2(0x03, 0x00, 0xc03, 0xc, t315, 5);   /* 0x001 left: what 0x315 replaced */

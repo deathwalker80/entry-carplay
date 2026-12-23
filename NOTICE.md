@@ -65,7 +65,14 @@ The code is this project's. Facts about the car's messages and behaviour come fr
 [Jiraiya43](https://github.com/Jiraiya43/EntryNav2-Android-Auto) (the volume level `20.00.C08`, the bar's three words
 and size, the route refused with the ignition off, the decoder that gives up),
 [oguzkarcan](https://github.com/oguzkarcan/EntryNav2-CarPlay) (the radio panel's keys `15.0C.C07`). No code of theirs.
+The thumbwheel (`src/cp_knob_evo.c`, ControlElementsMFL `15.02`: `0xC30` and the list buttons) follows Jiraiya43's
+public change #464, read as documentation only: no code of that project is included.
 The three words are drawn from DejaVu Sans (Bitstream Vera licence).
+
+## Reverse gear (`hmiapp/cp_app.cpp`, `tests/plugin/`)
+
+The fix for CarPlay staying over the camera from the second time R is engaged, and its host test, are
+[zukica](https://github.com/zukica)'s (pull request #5).
 
 ## Third-party software (fetched by `tools/prepare_deps.py`, fixed versions, not in this repository)
 

@@ -390,6 +390,54 @@ static void centre_message(uint16_t fkt, const uint8_t* data, uint16_t len)
     g_panel_key = key;
 }
 
+/* ---- the steering wheel's thumbwheel: the previous / next track ---- */
+
+/* ControlElementsMFL 15.02, as Jiraiya43 documents it (entrynav2-android-auto; no code of that project is used here):
+ * 0xC30, one byte: 0x7F at rest and 0xFF no information, below 0x7F next, above previous (the way iDrive skips with
+ * Bluetooth audio). One turn comes as several statuses with rests between. iDrive scrolls the cluster's lists with the
+ * same wheel: they open from the phone (0x400), voice (0x512) or MODE (0x513) buttons and close by themselves. */
+#define WHEEL_INST 0x02
+#define WHEEL_STILL_MS 400    /* a new turn: after this long without a step */
+#define WHEEL_LIST_MS 12000   /* the wheel is a list's after one of those buttons, and after each use of it meanwhile */
+
+static const uint16_t WHEEL_FKTS[] = {0x400, 0x512, 0x513, 0xc30, 0xc31};
+static long long g_wheel_step;   /* the last step */
+static long long g_wheel_list;   /* until when the wheel is a list's */
+
+static void wheel_message(uint16_t fkt, const uint8_t* data, uint16_t len)
+{
+    const long long now = ms_now();
+    int moving, key;
+    char l[24];
+    if (!len)
+        return;
+    if (fkt == 0x400 || fkt == 0x512 || fkt == 0x513) {
+        g_wheel_list = now + WHEEL_LIST_MS;
+        return;
+    }
+    if (fkt == 0xc31) {   /* the wheel pressed: iDrive's */
+        if (now < g_wheel_list)
+            g_wheel_list = now + WHEEL_LIST_MS;
+        return;
+    }
+    if (fkt != 0xc30 || data[0] == 0x7f || data[0] == 0xff)
+        return;
+    moving = g_wheel_step && now - g_wheel_step < WHEEL_STILL_MS;
+    g_wheel_step = now;
+    if (now < g_wheel_list) {
+        g_wheel_list = now + WHEEL_LIST_MS;
+        return;
+    }
+    if (moving || airplay_in_call() || !source_held(0))
+        return;
+    key = data[0] < 0x7f ? 87 : 88;   /* next, previous (cp_input.c's media keys) */
+    snprintf(l, sizeof(l), "K %d 1", key);
+    queue(l);
+    snprintf(l, sizeof(l), "K %d 0", key);
+    queue(l);
+    say("knob: thumbwheel %s: to CarPlay", key == 87 ? "next" : "previous");
+}
+
 /* ---- reading ---- */
 
 static pthread_t g_thread;
@@ -612,6 +660,11 @@ static void message(void* msg, void* user)
             centre_message(fkt, data, len);
         return;
     }
+    if (b[2] == FB_CENTRE && b[3] == WHEEL_INST) {
+        if (op == 0xc)
+            wheel_message(fkt, data, len);
+        return;
+    }
     if (b[2] != FB_CONTROLLER)
         return;
     /* every message but the turns (those: the first 12), 400 at most: which function brings the push and the keys
@@ -635,7 +688,7 @@ static void* knob_thread(void* arg)
     static const uint8_t INSTANCES[] = {0x01, 0x03, 0x05};   /* NavStartup 01, HmiMain3D 03 and 05 (Jiraiya43) */
     uint8_t registered[3];
     int nreg = 0, fd = -1, older = 0, rc, cm_registered = 0, sasm_registered = 0;
-    int volume_registered = 0, centre_registered = 0;
+    int volume_registered = 0, centre_registered = 0, wheel_registered = 0;
     long long table_at = 0;
     unsigned i;
     long long asked;
@@ -683,6 +736,12 @@ static void* knob_thread(void* arg)
             get_fb(FB_CENTRE, CENTRE_INST, 0xc04, 0, 0);
             get_fb(FB_CENTRE, CENTRE_INST, 0xc07, 0, 0);
         }
+        wheel_registered = linked() && !V.shadow_register(FB_CENTRE, WHEEL_INST);
+        say("knob: copy of the steering wheel (15.02): %s", wheel_registered ? "on" : "refused");
+        g_wheel_step = g_wheel_list = 0;
+        if (wheel_registered)
+            for (i = 0; i < sizeof(WHEEL_FKTS) / sizeof(WHEEL_FKTS[0]); ++i)
+                get_fb(FB_CENTRE, WHEEL_INST, WHEEL_FKTS[i], 0, 0);
     }
     if (nreg) {
         static const uint16_t F[] = {0xc46, 0xc47, 0xc4f};
@@ -750,6 +809,8 @@ static void* knob_thread(void* arg)
         V.shadow_deregister(FB_AUDIO_MASTER, 0x00);
     if (centre_registered && linked())
         V.shadow_deregister(FB_CENTRE, CENTRE_INST);
+    if (wheel_registered && linked())
+        V.shadow_deregister(FB_CENTRE, WHEEL_INST);
     if (linked())
         V.disconnect();   /* once, and only while the library still holds the connection */
     V.open = 0;

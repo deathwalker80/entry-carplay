@@ -33,11 +33,13 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | iDrive's incoming call popup: CarPlay steps aside while it rings, back when it ends | **not tried yet**; the popup's id `510` is oguzkarcan's, read in his car, not in ours |
 | CarPlay's part of the screen and its size in mm as the unit's own CarPlay works them out from the car's coding (below) | Lino's bench (BMW, 6.5" 800x480, 0.1.13): the coding read (`size=1 res=1 ar=22 mini=0 full=0`, `CID_DISP_AR` 1.07), 142x80 mm told to the iPhone, CarPlay on the screen; not in a car yet |
 | iDrive bringing back its last source by itself early in a session (0.1.16, below) | **not tried yet** (bench or car) |
-| CarPlay's arrows on the factory HUD (0.1.17, the HUD box of Entry Plus, below) | the same program and patch worked in zukica's X1 F48 (HUD); started by our service from 0.1.17: **not tried yet** (bench or car; the bench has no HUD) |
-| Volume bar over CarPlay (0.2.0, issue #4): Entertainment, Navigation or Phone call, with the car's level | tested on a PC only: **not tried yet** on a bench or in a car |
-| Previous / next keys under the radio to CarPlay while it plays (0.2.0) | **not tried yet**; the car's codes were read on an F20 by a contributor of oguzkarcan's project |
+| CarPlay's arrows on the factory HUD (0.1.17, the HUD box of Entry Plus, below) | the same program and patch worked in zukica's X1 F48 (HUD); started by our service from 0.1.17: works in a car (BMW F32, reported by a user in issue #3; the bench has no HUD) |
+| Volume bar over CarPlay (0.2.0, issue #4): Entertainment, Navigation or Phone call, with the car's level | works in a car (BMW F32, reported by a user in issue #4) |
+| Previous / next keys under the radio to CarPlay while it plays (0.2.0) | works in a car (reported by a user in issue #6) |
 | Music back after the ignition is switched off and on in the same session (0.2.0) | **not tried yet** |
 | A new video decoder when the unit's one gives up, as with the reversing camera (0.2.0) | **not tried yet** |
+| Steering wheel thumbwheel: next / previous track while CarPlay plays (0.2.1, issue #6) | tested on a PC only: **not tried yet** on a bench or in a car |
+| Reverse gear: CarPlay steps aside every time R is engaged, not only the first (0.2.1, fix by zukica) | tested on a PC only: **not tried yet** on a bench or in a car |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car
@@ -86,7 +88,10 @@ the factory program (`src/cp_source_evo.c`):
 The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent.
 `--audio-route-test S` tries it with a tone (under `0x315`, then under `0x31A`). While CarPlay is the source, the car
 sends the steering wheel arrows (TrackInformation `0x434`) and the voice button (`0xcd3`) to it: next / previous track
-and Siri. The voice button comes as iDrive's own message to the CarPlay source, as for the factory CarPlay: nothing
+and Siri. The thumbwheel does not come to the source: it is read from a copy of the steering wheel's controls
+(ControlElementsMFL `0x15.02`, function `0xC30`, `src/cp_knob_evo.c`): one turn, one track. No track changes during a
+call, or for 12 s after the wheel's phone, voice or MODE button (the wheel then scrolls iDrive's list on the cluster).
+The voice button comes as iDrive's own message to the CarPlay source, as for the factory CarPlay: nothing
 in iDrive's voice control is hooked (oguzkarcan's v0.4.2-beta.4 leaves the button to iDrive on software of 2018
 and older because his hook into iDrive's voice listener could freeze the screen there; `entry_carplay` has no such
 hook). iDrive asks it for the playing track (CurrentAudioFileInfo `0xC9D`), shown on the cluster and the HUD.
