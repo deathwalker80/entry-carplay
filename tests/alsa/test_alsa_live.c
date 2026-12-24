@@ -50,7 +50,7 @@ int main(void)
     check(strstr(logbuf, "level: ref_signal closed") != 0, "level: closed at the end");
     logbuf[0] = 0;
     r = audio_tone_test("busy", "", 2);
-    check(r == -1 && strstr(logbuf, "held") == 0 && strstr(logbuf, "the car's player holds it") != 0
+    check(r == -1 && strstr(logbuf, "held") == 0 && strstr(logbuf, "another program may hold it") != 0
           && strstr(logbuf, "never opened") != 0, "busy output: reported once, retried, the test says it never opened");
     {
         int peak;

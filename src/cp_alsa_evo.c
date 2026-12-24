@@ -127,7 +127,7 @@ int alsa_out_open(struct alsa_out* o)
         o->retry_at = now + 1000;
         if (o->fails++ % 30 == 0)   /* once, then every 30 s */
             say("alsa: output %s: %s (%d)%s", o->name, err(e), e,
-                e == -EBUSY ? ": the car's player holds it; tried again each second" : "");
+                e == -EBUSY || e == -EINVAL ? ": another program may hold it; tried again each second" : "");
         return -1;
     }
     o->fails = 0;
