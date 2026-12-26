@@ -232,7 +232,8 @@ void alsa_out_init(struct alsa_out* o, const char* name, unsigned rate, unsigned
 int alsa_out_open(struct alsa_out* o);   /* 0 open; -1 not now (retried each second) */
 int alsa_out_write(struct alsa_out* o, const short* pcm, unsigned frames);
 void alsa_out_close(struct alsa_out* o);
-void* alsa_in_open(const char* name, unsigned rate, unsigned channels);
+/* wanted: a busy device is tried again while it says so (0: one try only) */
+void* alsa_in_open(const char* name, unsigned rate, unsigned channels, int (*wanted)(void));
 int alsa_in_read(void* pcm, short* buf, unsigned frames);
 void alsa_in_close(void* pcm);
 double mean_square_db(double ms);

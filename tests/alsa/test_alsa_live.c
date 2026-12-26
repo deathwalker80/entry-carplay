@@ -34,6 +34,8 @@ int car_audio_ready(void) { return f_on && f_ready; }
 void car_audio_stop(void) { f_on = 0; ++f_stops; }
 void source_want(int w, int on) { f_want_at[w] = on ? ms_now() : 0; }
 int source_held(int w) { return f_grant && f_want_at[w] && ms_now() - f_want_at[w] > 300; }
+static int mic_on(void) { return 1; }
+static int mic_off(void) { return 0; }
 int main(void)
 {
     void* lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_GLOBAL);
@@ -52,6 +54,22 @@ int main(void)
     r = audio_tone_test("busy", "", 2);
     check(r == -1 && strstr(logbuf, "held") == 0 && strstr(logbuf, "another program may hold it") != 0
           && strstr(logbuf, "never opened") != 0, "busy output: reported once, retried, the test says it never opened");
+    logbuf[0] = 0;
+    t0 = ms_now();
+    {
+        void* in = alsa_in_open("busy_twice", 16000, 1, mic_on);
+        check(in && ms_now() - t0 >= 900 && strstr(logbuf, "open at try 3") != 0, "busy input: open at the third try");
+        if (in)
+            alsa_in_close(in);
+    }
+    logbuf[0] = 0;
+    t0 = ms_now();
+    check(!alsa_in_open("busy", 16000, 1, mic_on) && ms_now() - t0 >= 1900 && ms_now() - t0 < 3000
+          && strstr(logbuf, "not open after 5 tries") != 0, "busy input: given up after five tries");
+    t0 = ms_now();
+    check(!alsa_in_open("busy", 16000, 1, mic_off) && ms_now() - t0 < 100, "busy input no longer wanted: not tried again");
+    t0 = ms_now();
+    check(!alsa_in_open("busy", 16000, 1, 0) && ms_now() - t0 < 100, "one try only when not asked for more");
     {
         int peak;
         short s[4] = {32767, -32768, 32767, -32768};

@@ -28,6 +28,11 @@ static struct net_addr g_to;
 static unsigned char g_key[32];
 static int g_rate, g_channels, g_frames;
 
+static int mic_wanted(void)
+{
+    return !g_closing && !g_stop;
+}
+
 /* EntryEvo (--alsa-mic PCM): the car's microphone from its own ALSA (cp_alsa_evo.c: "mic1", the Dirana capture shared
  * by every reader), asked at the iPhone's rate and channels (the plug converts), times the gain (--mic-gain, default 1);
  * the same packets as below. Its level is logged every 2 s while it is open. */
@@ -38,7 +43,7 @@ static void mic_alsa(int s)
     const unsigned bytes = per_packet * 2 * (unsigned)g_channels;
     short* pkt = (short*)malloc(bytes);
     unsigned char* wire = (unsigned char*)malloc(12 + bytes + 16 + 8);
-    void* in = alsa_in_open(g_opt.alsa_mic, (unsigned)g_rate, (unsigned)g_channels);
+    void* in = alsa_in_open(g_opt.alsa_mic, (unsigned)g_rate, (unsigned)g_channels, mic_wanted);
     unsigned have = 0, seq = 0, ts = 0;
     unsigned long long counter = 0, sent = 0;
     double sum = 0;

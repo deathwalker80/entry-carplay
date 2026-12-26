@@ -1,5 +1,5 @@
 /* a fake libasound.so.2 for the host test: playback paced at its rate and counted; capture gives a -20 dBFS tone;
- * "busy" refuses with EBUSY, as dshare when the car's player holds the channels */
+ * "busy" refuses with EBUSY, "busy_twice" the first two times */
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +27,11 @@ int snd_pcm_open(void** p, const char* name, int stream, int mode)
     (void)mode;
     if (!strcmp(name, "busy"))
         return -EBUSY;
+    if (!strcmp(name, "busy_twice")) {
+        static int left = 2;
+        if (left && left--)
+            return -EBUSY;
+    }
     q = calloc(1, sizeof(*q));
     q->capture = stream == 1;
     q->slot = q->capture ? -1 : slot_of(name);

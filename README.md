@@ -41,6 +41,7 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | Steering wheel thumbwheel: next / previous track while CarPlay plays (0.2.1, issue #6) | tested on a PC only: **not tried yet** on a bench or in a car |
 | Reverse gear: CarPlay steps aside every time R is engaged, not only the first (0.2.1, fix by zukica) | tested on a PC only: **not tried yet** on a bench or in a car |
 | A failed audio open no longer removes the semaphore shared with BMW's players, a possible head unit restart (0.2.2) | tested against a copy of alsa-lib's calls only: **not tried yet** on a bench or in a car |
+| A busy microphone is tried again instead of leaving Siri or the call without it (0.2.2) | tested on a PC only: **not tried yet** on a bench or in a car |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car
@@ -91,6 +92,8 @@ removes it when an open fails because the channel is still held, the next progra
 aborts, and the unit restarts (found by the oguzkarcan project, its issue #51). `entry_carplay` refuses that removal
 for itself (`src/cp_alsa_sem.c`, `tests/alsasem`): a failed open only releases the lock. Tried against a copy of
 alsa-lib's semaphore calls, on the host and on ARM, **not** on a head unit.
+
+A microphone that is busy when Siri or a call opens it is tried up to four more times, 500 ms apart.
 
 The registration uses `vmostFblockRegister` of the unit's `libvmostclient.so.1`; without it nothing is sent.
 `--audio-route-test S` tries it with a tone (under `0x315`, then under `0x31A`). While CarPlay is the source, the car

@@ -175,16 +175,35 @@ void alsa_out_close(struct alsa_out* o)
 
 /* ---- an input ---- */
 
-void* alsa_in_open(const char* name, unsigned rate, unsigned channels)
+/* A busy capture is tried up to four more times, 500 ms apart: one failed open was the whole Siri request or call
+ * without a microphone (the oguzkarcan project's #32). A failed open is harmless here: cp_alsa_sem.c. */
+#define IN_TRIES 5
+
+void* alsa_in_open(const char* name, unsigned rate, unsigned channels, int (*wanted)(void))
 {
-    int e;
+    int e = 0, tries, i;
     void* p;
     if (alsa_load())
         return 0;
-    p = pcm_open(name, SND_PCM_STREAM_CAPTURE, rate, channels, 100000, &e);
-    if (!p)
-        say("alsa: input %s: %s (%d)", name, err(e), e);
-    return p;
+    for (tries = 1; ; ++tries) {
+        p = pcm_open(name, SND_PCM_STREAM_CAPTURE, rate, channels, 100000, &e);
+        if (p) {
+            if (tries > 1)
+                say("alsa: input %s: open at try %d", name, tries);
+            return p;
+        }
+        if (tries == 1)
+            say("alsa: input %s: %s (%d)", name, err(e), e);
+        if (e != -EBUSY || !wanted || tries == IN_TRIES)
+            break;
+        for (i = 0; i < 5 && wanted(); ++i)
+            sleep_ms(100);
+        if (!wanted())
+            break;
+    }
+    if (tries > 1)
+        say("alsa: input %s: not open after %d tries", name, tries);
+    return 0;
 }
 
 /* frames read, waiting up to 200 ms; 0 when none came, -1 on an error that could not be recovered */
@@ -260,7 +279,7 @@ static void* level_thread(void* arg)
     int peak = 0, last_loud = 0;
     long long next = ms_now() + 1000;
     (void)arg;
-    pcm = alsa_in_open(g_level_name, 16000, 1);
+    pcm = alsa_in_open(g_level_name, 16000, 1, 0);
     if (!pcm)
         return 0;
     say("level: reading %s (16 kHz mono): its level each second while it is not silent", g_level_name);
