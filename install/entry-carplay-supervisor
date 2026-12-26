@@ -52,9 +52,11 @@ log() {
     echo "$up $*" >>$R/supervisor.log
 }
 
-iphone() {
+iphone() {  # read by the shell itself: no program started per USB entry each second (idea: zukica)
     for d in /sys/bus/usb/devices/*; do
-        [ "$(cat $d/idVendor 2>/dev/null)" = 05ac ] && { echo $d; return 0; }
+        id=
+        { read id <$d/idVendor; } 2>/dev/null
+        [ "$id" = 05ac ] && { echo $d; return 0; }
     done
     return 1
 }

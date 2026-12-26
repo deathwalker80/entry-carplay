@@ -42,6 +42,9 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | Reverse gear: CarPlay steps aside every time R is engaged, not only the first (0.2.1, fix by zukica) | tested on a PC only: **not tried yet** on a bench or in a car |
 | A failed audio open no longer removes the semaphore shared with BMW's players, a possible head unit restart (0.2.2) | tested against a copy of alsa-lib's calls only: **not tried yet** on a bench or in a car |
 | A busy microphone is tried again instead of leaving Siri or the call without it (0.2.2) | tested on a PC only: **not tried yet** on a bench or in a car |
+| A too long pairing message is refused instead of overwriting memory, and one oversized or self-repeating list from the phone can no longer use up the head unit's memory (0.2.3, fixes from nbt_carplay) | tested on a PC only: **not tried yet** on a bench or in a car |
+| The first pairing no longer fails about one time in 128, when a key starts with a zero byte (0.2.3, fix from nbt_carplay) | tested on a PC only: **not tried yet** on a bench or in a car |
+| Looking for the iPhone on USB no longer starts a program per device every second (0.2.3, idea from zukica) | tested on a PC only: **not tried yet** on a bench or in a car |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car

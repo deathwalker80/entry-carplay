@@ -311,20 +311,35 @@ int srp_verify(struct srp* s, const unsigned char* A, unsigned An, const unsigne
     for (i = 0; i < 64; ++i)
         hn[i] ^= hg[i];
     sha512_of(hu, (const unsigned char*)s->user, (unsigned)strlen(s->user), 0, 0);
-    sha512_start(&c);
-    mbedtls_sha512_update(&c, hn, 64);
-    mbedtls_sha512_update(&c, hu, 64);
-    mbedtls_sha512_update(&c, s->salt, sizeof(s->salt));
-    mbedtls_sha512_update(&c, pa, SRP_BYTES);
-    mbedtls_sha512_update(&c, s->B, SRP_BYTES);
-    mbedtls_sha512_update(&c, K, 64);
-    sha512_end(&c, m);
-    if (memcmp(m, M1, 64))
-        return -1;
-    sha512_start(&c);
-    mbedtls_sha512_update(&c, pa, SRP_BYTES);
-    mbedtls_sha512_update(&c, M1, 64);
-    mbedtls_sha512_update(&c, K, 64);
-    sha512_end(&c, M2);
+    /* Apple's SRP-6a: u above uses A and B padded to 384 bytes, the proofs M1 and M2 use them without their leading
+     * zero bytes, and the iPhone may send A that way. Hashed padded, about one first pairing in 128 failed with a wrong
+     * proof. (from nbt_carplay, commit dd6e0ac) */
+    {
+        const unsigned char *ua = pa, *ub = s->B;
+        unsigned uan = SRP_BYTES, ubn = SRP_BYTES;
+        while (uan > 1 && !*ua) {
+            ++ua;
+            --uan;
+        }
+        while (ubn > 1 && !*ub) {
+            ++ub;
+            --ubn;
+        }
+        sha512_start(&c);
+        mbedtls_sha512_update(&c, hn, 64);
+        mbedtls_sha512_update(&c, hu, 64);
+        mbedtls_sha512_update(&c, s->salt, sizeof(s->salt));
+        mbedtls_sha512_update(&c, ua, uan);
+        mbedtls_sha512_update(&c, ub, ubn);
+        mbedtls_sha512_update(&c, K, 64);
+        sha512_end(&c, m);
+        if (memcmp(m, M1, 64))
+            return -1;
+        sha512_start(&c);
+        mbedtls_sha512_update(&c, ua, uan);
+        mbedtls_sha512_update(&c, M1, 64);
+        mbedtls_sha512_update(&c, K, 64);
+        sha512_end(&c, M2);
+    }
     return 0;
 }

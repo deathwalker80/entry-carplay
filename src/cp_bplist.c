@@ -465,7 +465,15 @@ struct dec {
     unsigned n;
     unsigned offsize, refsize;
     unsigned long long count, table;
+    unsigned budget;   /* objects still allowed (shared references are decoded each time they are used) */
+    unsigned bytes;    /* string and data bytes still allowed, for the same reason */
 };
+
+/* limits of one plist, which comes from the iPhone before pairing is checked (from nbt_carplay, commits 361ddaa and
+ * 7a5577f): a few hundred bytes of arrays referencing each other expanded without end, and one data object referenced
+ * thousands of times took gigabytes of memory. A request body is at most 256 KB, real plists are far smaller. */
+#define BP_MAX_OBJECTS 65536u
+#define BP_MAX_BYTES (4u << 20)
 
 static unsigned long long be(const unsigned char* p, unsigned bytes)
 {
@@ -477,6 +485,15 @@ static unsigned long long be(const unsigned char* p, unsigned bytes)
 }
 
 static struct bp* object(struct dec* d, unsigned long long index, int depth);
+
+/* n more string or data bytes; -1 = over the budget */
+static int spend(struct dec* d, unsigned long long n)
+{
+    if (n > d->bytes)
+        return -1;
+    d->bytes -= (unsigned)n;
+    return 0;
+}
 
 /* the count of an object at p (after its marker); *p moved past it */
 static int count_of(struct dec* d, unsigned low, unsigned* p, unsigned* count)
@@ -491,7 +508,12 @@ static int count_of(struct dec* d, unsigned low, unsigned* p, unsigned* count)
     bytes = 1u << (d->b[*p] & 0x0f);
     if (bytes > 8 || *p + 1 + bytes > d->n)
         return -1;
-    *count = (unsigned)be(d->b + *p + 1, bytes);
+    {   /* a 64-bit count cut to 32 bits made `p + count` wrap: no count can exceed the data it describes */
+        const unsigned long long c = be(d->b + *p + 1, bytes);
+        if (c > d->n)
+            return -1;
+        *count = (unsigned)c;
+    }
     *p += 1 + bytes;
     return 0;
 }
@@ -500,8 +522,9 @@ static struct bp* object(struct dec* d, unsigned long long index, int depth)
 {
     unsigned p, type, low, count, i;
     struct bp* v = 0;
-    if (depth > 32 || index >= d->count)
+    if (depth > 32 || index >= d->count || !d->budget)
         return 0;
+    --d->budget;
     {
         const unsigned long long at = d->table + index * d->offsize;
         if (at + d->offsize > d->n)
@@ -558,11 +581,11 @@ static struct bp* object(struct dec* d, unsigned long long index, int depth)
             return bp_real(r);
         }
     case 0x4:
-        if (count_of(d, low, &p, &count) || p + count > d->n)
+        if (count_of(d, low, &p, &count) || (unsigned long long)p + count > d->n || spend(d, count))
             return 0;
         return bp_data(d->b + p, count);
     case 0x5:
-        if (count_of(d, low, &p, &count) || p + count > d->n)
+        if (count_of(d, low, &p, &count) || (unsigned long long)p + count > d->n || spend(d, count + 1ull))
             return 0;
         v = make(BP_STR);
         if (!v || !(v->s = (char*)malloc(count + 1))) {
@@ -575,7 +598,7 @@ static struct bp* object(struct dec* d, unsigned long long index, int depth)
         return v;
     case 0x6: {   /* UTF-16BE to UTF-8 (BMP) */
         unsigned k = 0;
-        if (count_of(d, low, &p, &count) || p + 2ull * count > d->n)
+        if (count_of(d, low, &p, &count) || p + 2ull * count > d->n || spend(d, 3ull * count + 1))
             return 0;
         v = make(BP_STR);
         if (!v || !(v->s = (char*)malloc(3 * count + 1))) {
@@ -653,6 +676,8 @@ struct bp* bp_decode(const void* data, unsigned n)
     d.count = be(t + 8, 8);
     top = be(t + 16, 8);
     d.table = be(t + 24, 8);
+    d.budget = BP_MAX_OBJECTS;
+    d.bytes = BP_MAX_BYTES;
     if (!d.offsize || d.offsize > 8 || !d.refsize || d.refsize > 8 || d.table >= n ||
         d.count > (n - d.table) / d.offsize)
         return 0;

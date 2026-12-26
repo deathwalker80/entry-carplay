@@ -639,7 +639,12 @@ static void pair_setup(struct session* s, const struct request* q, struct respon
         s->srp_ready = 1;
         say("airplay: pair-setup M1 -> M2 (SRP in %lld ms)", ms_now() - t0);
         tlv_byte(out, &at, T_STATE, 2);
-        tlv_put(out, &at, T_KEY, s->srp.B, sizeof(s->srp.B));
+        {   /* without its leading zero bytes, as it is hashed into the proofs (srp_verify) */
+            unsigned z = 0;
+            while (z < sizeof(s->srp.B) - 1 && !s->srp.B[z])
+                ++z;
+            tlv_put(out, &at, T_KEY, s->srp.B + z, sizeof(s->srp.B) - z);
+        }
         tlv_put(out, &at, T_SALT, s->srp.salt, sizeof(s->srp.salt));
     } else if (st[0] == 3) {   /* M3 -> M4: the proofs */
         unsigned char M2[64];
@@ -752,7 +757,10 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         const unsigned char* ltpk;
         const int k = tlv_get(q->body, q->body_n, T_DATA, data, sizeof(data));
         nonce_label(nonce, "PV-Msg03");
-        if (k < 16 || aead_open(s->verify_key, nonce, 0, 0, data, (unsigned)k, sub)) {
+        /* data holds more than sub, and the decryption writes all k - 16 bytes before it checks the tag: a longer
+         * T_DATA would run past sub on the stack, before pairing is checked. A real M3 is about 120 bytes.
+         * (from nbt_carplay, commit ce8024d) */
+        if (k < 16 || (unsigned)k - 16 > sizeof(sub) || aead_open(s->verify_key, nonce, 0, 0, data, (unsigned)k, sub)) {
             say("airplay: pair-verify M3 not authentic");
             tlv_error(a, 4);
             return;

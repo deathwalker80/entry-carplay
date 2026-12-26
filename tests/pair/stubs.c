@@ -1,0 +1,46 @@
+/* what cp_airplay.c needs from the rest of the program; none of it is reached by this test */
+#include <stdlib.h>
+volatile int g_stop;
+void acp_cert(void); void acp_cert(void) { abort(); }
+void acp_major(void); void acp_major(void) { abort(); }
+void acp_sign(void); void acp_sign(void) { abort(); }
+void audio_feedback(void); void audio_feedback(void) { abort(); }
+void audio_rate(void); void audio_rate(void) { abort(); }
+void audio_stream_close(void); void audio_stream_close(void) { abort(); }
+void audio_stream_open(void); void audio_stream_open(void) { abort(); }
+void bp_add(void); void bp_add(void) { abort(); }
+void bp_array(void); void bp_array(void) { abort(); }
+void bp_bool(void); void bp_bool(void) { abort(); }
+void bp_data(void); void bp_data(void) { abort(); }
+void bp_decode(void); void bp_decode(void) { abort(); }
+void bp_dict(void); void bp_dict(void) { abort(); }
+void bp_encode(void); void bp_encode(void) { abort(); }
+void bp_free(void); void bp_free(void) { abort(); }
+void bp_get(void); void bp_get(void) { abort(); }
+void bp_int(void); void bp_int(void) { abort(); }
+void bp_num_or(void); void bp_num_or(void) { abort(); }
+void bp_print(void); void bp_print(void) { abort(); }
+void bp_set(void); void bp_set(void) { abort(); }
+void bp_str(void); void bp_str(void) { abort(); }
+void bp_text(void); void bp_text(void) { abort(); }
+void bp_uint(void); void bp_uint(void) { abort(); }
+void cp_reached(void); void cp_reached(void) { abort(); }
+void mic_start(void); void mic_start(void) { abort(); }
+void mic_stop(void); void mic_stop(void) { abort(); }
+void net_accept(void); void net_accept(void) { abort(); }
+void net_close(void); void net_close(void) { abort(); }
+void net_recv(void); void net_recv(void) { abort(); }
+void net_recvfrom(void); void net_recvfrom(void) { abort(); }
+void net_send(void); void net_send(void) { abort(); }
+void net_sendto(void); void net_sendto(void) { abort(); }
+void net_tcp_listen(void); void net_tcp_listen(void) { abort(); }
+void net_text(void); void net_text(void) { abort(); }
+void net_udp(void); void net_udp(void) { abort(); }
+void screen_close(void); void screen_close(void) { abort(); }
+void screen_hidden(void); void screen_hidden(void) { abort(); }
+void screen_hide(void); void screen_hide(void) { abort(); }
+void screen_open(void); void screen_open(void) { abort(); }
+void screen_show(void); void screen_show(void) { abort(); }
+void screen_teardown(void); void screen_teardown(void) { abort(); }
+void source_call(void); void source_call(void) { abort(); }
+void source_input(void); void source_input(void) { abort(); }

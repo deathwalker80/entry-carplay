@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 T=$(mktemp -d /tmp/cp-sup-XXXXXX)
 STICK=/media/cp-test-stick-$$
 mkdir -p $T/V/logs $T/R $STICK
-python3 -I extract.py ../../install/entry-carplay-supervisor $T/funcs.sh $T/mounts
+python3 -I extract.py ../../install/entry-carplay-supervisor $T/funcs.sh $T/mounts $T/usb
 cat > $T/test.sh <<EOT
 V=$T/V
 R=$T/R
@@ -69,6 +69,12 @@ echo "forwarder log" > \$HUDLOG
 copy_logs
 set -- \$(cat \$R/copy-result)
 [ "\$1" = ok ] && [ -f "\$3/hud.log" ] || fail "HUD log copied: \$(cat \$R/copy-result)"
+# the iPhone among the USB entries (interfaces have no idVendor; no newline at the end of one id)
+mkdir -p $T/usb/1-0:1.0 $T/usb/usb1 $T/usb/1-1
+echo 1d6b > \$T/fakeid; cp \$T/fakeid $T/usb/usb1/idVendor
+iphone >/dev/null 2>&1 && fail "iPhone found without one"
+printf 05ac > $T/usb/1-1/idVendor
+[ "\$(iphone 2>&1)" = "$T/usb/1-1" ] || fail "iPhone: \$(iphone 2>&1)"
 echo "SUPERVISOR TEST OK"
 EOT
 busybox sh $T/test.sh
