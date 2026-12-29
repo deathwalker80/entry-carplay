@@ -41,6 +41,8 @@
 #define CAR_RATE 44100          /* the EntryEvo's DSP */
 #define LOUD 16                 /* a sample above this is sound (the iPhone sends silence between prompts) */
 #define TAIL_MS 1500            /* a route kept after its last sound */
+#define DUCK_HOLD_MS 1000       /* a prompt keeps the music down this long after its last sound (the pauses of speech) */
+#define MIC_FREE_MS 200         /* Siri's route given back this soon when the microphone is waiting for it */
 #define PROMPT_WAIT_MS 4000     /* a prompt waits so long for its route, then goes into the music's output */
 #define SOURCE_FILE "/tmp/entry-cp/nbt-aa-source"
 #define PROMPT_REQUEST "/tmp/entry-cp/nbt-aa-prompt"
@@ -416,6 +418,7 @@ static int g_running, g_prompt_on;
 static volatile int g_audio_stop;
 static int g_elsewhere, g_ready;   /* prompts to the prompt output / b8 is built; under g_m */
 static double g_duck = 1.0;
+static unsigned g_duck_hold;   /* frames the music stays down after the last sound of a prompt mixed into it */
 
 static int out_open(struct out* o)
 {
@@ -469,13 +472,22 @@ static void mix_main(short* o, unsigned frames)
 {
     unsigned i;
     pthread_mutex_lock(&g_m);
+    /* only a prompt with sound in it lowers the music: the iPhone's Phone app opens the prompt stream while it is on the
+     * screen, and sends silence (from nbt_carplay, commit 403e9ad) */
+    const int heard = g_q[Q_PROMPT].last_loud && ms_now() - g_q[Q_PROMPT].last_loud < DUCK_HOLD_MS;   /* on its own output */
     for (i = 0; i < frames; ++i) {
         int ml = 0, mr = 0, pl = 0, pr = 0, sl = 0, sr = 0, l, r;
         const int m = q_take(&g_q[Q_MEDIA], &ml, &mr);
         const int p = !g_elsewhere && !g_own[Q_PROMPT] && q_take(&g_q[Q_PROMPT], &pl, &pr);
         const int sp = !g_own[Q_SPEECH] && q_take(&g_q[Q_SPEECH], &sl, &sr);
         /* the music ducked under a prompt or Siri, wherever these play (their own outputs too) */
-        const int over = p || sp || (g_own[Q_PROMPT] && g_q[Q_PROMPT].count) || (g_own[Q_SPEECH] && g_q[Q_SPEECH].count);
+        /* mixed in here: what is played counts, not when it came in (it may have waited for its route) */
+        if (p && (pl > LOUD || pl < -LOUD || pr > LOUD || pr < -LOUD))
+            g_duck_hold = g_qrate * DUCK_HOLD_MS / 1000;
+        else if (g_duck_hold)
+            --g_duck_hold;
+        const int over = (p && g_duck_hold) || (heard && g_own[Q_PROMPT] && g_q[Q_PROMPT].count) || sp
+                         || (g_own[Q_SPEECH] && g_q[Q_SPEECH].count);
         if (over && g_duck > 0.25)
             g_duck -= 1.0 / 2400;
         else if (!over && g_duck < 1.0)
@@ -700,6 +712,13 @@ static void* route_thread(void* arg)
         if (sounds)
             last_sound = now;
         active = last_sound && now - last_sound < TAIL_MS;
+        /* the car's microphone stays busy while Siri's route (0x319) is in its table: asked back, the iPhone opens the
+         * microphone at once, so the route goes as soon as the voice has been played (idea: Jiraiya43's Android Auto) */
+        if (ro->queue == Q_SPEECH && active && g_mic_busy && now - last_sound > MIC_FREE_MS) {
+            pthread_mutex_lock(&g_m);
+            active = q->count != 0;
+            pthread_mutex_unlock(&g_m);
+        }
         if (active && !wanted) {
             wanted = 1;
             gave_up = 0;

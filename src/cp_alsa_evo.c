@@ -179,6 +179,8 @@ void alsa_out_close(struct alsa_out* o)
  * without a microphone (the oguzkarcan project's #32). A failed open is harmless here: cp_alsa_sem.c. */
 #define IN_TRIES 5
 
+volatile int g_mic_busy;
+
 void* alsa_in_open(const char* name, unsigned rate, unsigned channels, int (*wanted)(void))
 {
     int e = 0, tries, i;
@@ -190,10 +192,12 @@ void* alsa_in_open(const char* name, unsigned rate, unsigned channels, int (*wan
         if (p) {
             if (tries > 1)
                 say("alsa: input %s: open at try %d", name, tries);
+            g_mic_busy = 0;
             return p;
         }
         if (tries == 1)
             say("alsa: input %s: %s (%d)", name, err(e), e);
+        g_mic_busy = e == -EBUSY;   /* cp_audio.c: Siri's route given back early */
         if (e != -EBUSY || !wanted || tries == IN_TRIES)
             break;
         for (i = 0; i < 5 && wanted(); ++i)
@@ -203,6 +207,7 @@ void* alsa_in_open(const char* name, unsigned rate, unsigned channels, int (*wan
     }
     if (tries > 1)
         say("alsa: input %s: not open after %d tries", name, tries);
+    g_mic_busy = 0;
     return 0;
 }
 

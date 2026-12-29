@@ -45,6 +45,11 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | A too long pairing message is refused instead of overwriting memory, and one oversized or self-repeating list from the phone can no longer use up the head unit's memory (0.2.3, fixes from nbt_carplay) | tested on a PC only: **not tried yet** on a bench or in a car |
 | The first pairing no longer fails about one time in 128, when a key starts with a zero byte (0.2.3, fix from nbt_carplay) | tested on a PC only: **not tried yet** on a bench or in a car |
 | Looking for the iPhone on USB no longer starts a program per device every second (0.2.3, idea from zukica) | tested on a PC only: **not tried yet** on a bench or in a car |
+| After the phone, voice or MODE button the thumbwheel changes tracks again once the car's list has closed, instead of staying locked while you keep turning it (0.2.4, timings from oguzkarcan's EntryNav2-CarPlay) | tested on a PC only: **not tried yet** on a bench or in a car |
+| HUD arrows: no more 15 s freeze in the middle of a route, and nothing left on the glass on arrival (0.2.4, the forwarder author's fix) | tested on a PC only: **not tried yet** on a bench or in a car |
+| The music is no longer turned down while the iPhone holds a silent prompt stream open, as with its Phone app on the screen (0.2.4, fix from nbt_carplay) | tested on a PC only: **not tried yet** on a bench or in a car |
+| When Siri is asked back and the microphone is still busy, its route is given back as soon as the voice has been played (0.2.4, idea from Jiraiya43's Android Auto) | tested on a PC only: **not tried yet** on a bench or in a car |
+| A broken length in a video frame can no longer run past the frame (0.2.4) | tested on a PC only: **not tried yet** on a bench or in a car |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car

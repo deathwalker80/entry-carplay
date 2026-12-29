@@ -24,6 +24,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "cp.h"
+#include "cp_annexb.h"
 #include "cp_crypto.h"
 
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
@@ -132,28 +133,6 @@ static void config(const unsigned char* b, unsigned n)
     fifo_write(g_params, g_params_n);
 }
 
-/* length-prefixed NAL units to Annex B (into out, up to 4 bytes per NAL unit longer for 1/2-byte lengths) */
-static unsigned annexb(const unsigned char* in, unsigned n, unsigned char* out, int* key)
-{
-    unsigned at = 0, o = 0;
-    *key = 0;
-    while (at + g_nal_len <= n) {
-        unsigned len = 0, i;
-        for (i = 0; i < g_nal_len; ++i)
-            len = len << 8 | in[at + i];
-        at += g_nal_len;
-        if (!len || at + len > n)
-            break;
-        if ((in[at] & 0x1f) == 5)
-            *key = 1;
-        memcpy(out + o, "\0\0\0\1", 4);
-        memcpy(out + o + 4, in + at, len);
-        o += 4 + len;
-        at += len;
-    }
-    return o;
-}
-
 static int read_all(int s, unsigned char* b, unsigned n)
 {
     while (n) {
@@ -245,7 +224,7 @@ static void* screen_thread(void* arg)
                 frame = plain;
                 fn = size - 16;
             }
-            on = annexb(frame, fn, out, &key);
+            on = annexb(frame, fn, g_nal_len, out, cap * 2, &key);
             if (g_opt.display && on) {   /* not while the head unit has its own screen back (screen_hide) */
                 pthread_mutex_lock(&g_vis);
                 if (!g_hidden)

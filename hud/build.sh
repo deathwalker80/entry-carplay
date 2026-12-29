@@ -1,6 +1,7 @@
 #!/bin/sh
 # The HUD arrows' program (entryevo-guidance-forwarder) for the EntryEvo, built from its authors' sources at fixed
-# commits, with zukica's patch for entry_carplay (hud/udp-42043-input.patch). Not part of entry_carplay: PolyForm
+# commits, with zukica's patch for entry_carplay (hud/udp-42043-input.patch) and the forwarder author's own later fix
+# (hud/freeze-arrival.patch). Not part of entry_carplay: PolyForm
 # Noncommercial 1.0.0, see hud/NOTICE-HUD.md. Output: hud/build/entryevo-guidance-forwarder (ARM 32-bit, GLIBC 2.4).
 #
 #   Stratosphere08/entryevo-entrynav2-carplay-HUD  a831050  (the forwarder; the commit zukica's patch applies to)
@@ -32,6 +33,7 @@ mkdir -p "$B"
 fetch "$FWD_REPO" "$FWD_COMMIT" "$B/forwarder"
 fetch "$RGD_REPO" "$RGD_COMMIT" "$B/cluster"
 git -C "$B/forwarder" apply "$H/udp-42043-input.patch"
+git -C "$B/forwarder" apply "$H/freeze-arrival.patch"
 S=$B/forwarder/src
 R=$B/cluster/rgd
 "$ZIG" cc -target $TARGET -std=c11 -Wall -Wextra -Werror -pedantic -Os -I"$R" -c "$R/iap2_rgd.c" -o "$B/iap2_rgd.o"

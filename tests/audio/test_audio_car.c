@@ -8,9 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "cp.h"
+#include "cp_annexb.h"
 #include "cp_crypto.h"
 
 struct cp_options g_opt;
@@ -121,6 +123,69 @@ static int siri_refused(void)
     return fails ? 1 : 0;
 }
 
+/* the video frames' NAL lengths (cp_annexb.h): a length that runs past the frame, or wraps, ends the conversion */
+static void frames_bounds(void)
+{
+    static const unsigned char two[] = {0, 0, 0, 2, 0x65, 0xaa, 0, 0, 0, 1, 0x41};
+    static const unsigned char wrap[] = {0, 0, 0, 1, 0x41, 0xff, 0xff, 0xff, 0xfb, 1, 2, 3};
+    static const unsigned char small[] = {1, 0x41, 1, 0x41, 1, 0x41};
+    unsigned char out[64];
+    int key;
+    unsigned n = annexb(two, sizeof(two), 4, out, sizeof(out), &key);
+    check(n == 11 && key && !memcmp(out, "\0\0\0\1\x65\xaa\0\0\0\1\x41", 11), "frames: two NAL units, a key frame");
+    n = annexb(wrap, sizeof(wrap), 4, out, sizeof(out), &key);
+    check(n == 5 && !key, "frames: a length near 2^32 ends it after the first unit");
+    n = annexb(small, sizeof(small), 1, out, 12, &key);
+    check(n == 10, "frames: the output's room is kept (1-byte lengths grow)");
+}
+
+/* a prompt stream that sends silence (the iPhone's Phone app on the screen) leaves the music as it is */
+static void silent_prompt(void)
+{
+    unsigned short dp, cp;
+    struct fake_out* e = out("entertainment");
+    pid_t child;
+    check(audio_stream_open(101, "default", 1ull << 6, 8, KEY, &dp, &cp) == 0, "prompt stream again, silent");
+    child = fork();
+    if (!child) {
+        send_tone(dp, 24000, 1, 660, 0.0, 2.0);
+        _exit(0);
+    }
+    {
+        unsigned short mp, mc;
+        check(audio_stream_open(100, "media", 1ull << 15, 9, KEY, &mp, &mc) == 0, "music with it");
+        send_tone(mp, 48000, 2, 1000, 0.5, 0.8);
+        e->peak = 0;
+        send_tone(mp, 48000, 2, 1000, 0.5, 0.8);
+        printf("      music beside a silent prompt: peak %d\n", e->peak);
+        check(e->peak > 16000, "a silent prompt stream does not lower the music");
+        waitpid(child, 0, 0);
+        audio_stream_close(101);
+        audio_stream_close(100);
+        usleep(2000000);
+    }
+}
+
+/* Siri asked back while its route still holds the microphone: the route goes as soon as the voice is over */
+static int siri_mic(void)
+{
+    unsigned short dp, cp;
+    check(audio_stream_open(100, "speechRecognition", 1ull << 4, 3, KEY, &dp, &cp) == 0, "Siri stream open");
+    send_tone(dp, 16000, 1, 440, 0.5, 1.0);
+    usleep(800000);
+    check(want_at[2] != 0, "no microphone waiting: 0x319 still kept 0.8 s after the voice");
+    usleep(1200000);
+    send_tone(dp, 16000, 1, 440, 0.5, 1.0);
+    g_mic_busy = 1;
+    usleep(800000);
+    check(!want_at[2], "microphone busy: 0x319 given back within 0.8 s of the voice");
+    g_mic_busy = 0;
+    audio_stream_close(100);
+    audio_stop();
+    printf(fails ? "AUDIO SIRI MIC TEST FAILED\n" : "AUDIO SIRI MIC TEST OK\n");
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char** argv)
 {
     void* lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_GLOBAL);
@@ -137,6 +202,9 @@ int main(int argc, char** argv)
     check(audio_start() == 0 && starts == 1, "audio on with the car's routing");
     if (argc > 1 && !strcmp(argv[1], "siri"))
         return siri_refused();
+    if (argc > 1 && !strcmp(argv[1], "mic"))
+        return siri_mic();
+    frames_bounds();
 
     /* the music: 48 kHz stereo, 3 s of 1 kHz at -6 dBFS */
     check(audio_stream_open(100, "media", 1ull << 15, 1, KEY, &dp, &cp) == 0, "music stream (48 kHz stereo) open");
@@ -242,6 +310,7 @@ int main(int argc, char** argv)
         send_tone(dp, 48000, 2, 1000, 0.5, 0.8);
         check(want_at[0] && wants[0] == w + 1, "the music sounds again: 0x315 asked again");
     }
+    silent_prompt();
     audio_stop();
     check(stops == 1 && !want_at[0], "audio off: the music's route given back, the source stopped");
     if (!fails)

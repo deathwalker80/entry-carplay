@@ -233,6 +233,7 @@ int alsa_out_open(struct alsa_out* o);   /* 0 open; -1 not now (retried each sec
 int alsa_out_write(struct alsa_out* o, const short* pcm, unsigned frames);
 void alsa_out_close(struct alsa_out* o);
 /* wanted: a busy device is tried again while it says so (0: one try only) */
+extern volatile int g_mic_busy;   /* the microphone's capture is busy and being tried again */
 void* alsa_in_open(const char* name, unsigned rate, unsigned channels, int (*wanted)(void));
 int alsa_in_read(void* pcm, short* buf, unsigned frames);
 void alsa_in_close(void* pcm);

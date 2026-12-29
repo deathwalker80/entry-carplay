@@ -395,14 +395,22 @@ static void centre_message(uint16_t fkt, const uint8_t* data, uint16_t len)
 /* ControlElementsMFL 15.02, as Jiraiya43 documents it (entrynav2-android-auto; no code of that project is used here):
  * 0xC30, one byte: 0x7F at rest and 0xFF no information, below 0x7F next, above previous (the way iDrive skips with
  * Bluetooth audio). One turn comes as several statuses with rests between. iDrive scrolls the cluster's lists with the
- * same wheel: they open from the phone (0x400), voice (0x512) or MODE (0x513) buttons and close by themselves. */
+ * same wheel: they open from the phone (0x400), voice (0x512) or MODE (0x513) buttons, or during a call, and close by
+ * themselves some seconds after the last turn or press. How long each stays open is as oguzkarcan's EntryNav2-CarPlay
+ * found it in the cluster app (its issue #75; facts only, no code of that project is used here): a turn of the wheel
+ * after that never opens one again. */
 #define WHEEL_INST 0x02
 #define WHEEL_STILL_MS 400    /* a new turn: after this long without a step */
-#define WHEEL_LIST_MS 12000   /* the wheel is a list's after one of those buttons, and after each use of it meanwhile */
+#define WHEEL_PHONE_MS 4000
+#define WHEEL_CALL_MS 3000
+#define WHEEL_MODE_MS 10000
+#define WHEEL_VOICE_MS 12000   /* the voice menu closes when the speech ends, which is not seen here */
+#define WHEEL_MARGIN_MS 500    /* a turn just after the closing changes no track, and keeps nothing open either */
 
 static const uint16_t WHEEL_FKTS[] = {0x400, 0x512, 0x513, 0xc30, 0xc31};
 static long long g_wheel_step;   /* the last step */
-static long long g_wheel_list;   /* until when the wheel is a list's */
+static long long g_wheel_list;   /* until when the cluster keeps the list open */
+static long long g_wheel_open;   /* how long it does after each use */
 
 static void wheel_message(uint16_t fkt, const uint8_t* data, uint16_t len)
 {
@@ -412,23 +420,33 @@ static void wheel_message(uint16_t fkt, const uint8_t* data, uint16_t len)
     if (!len)
         return;
     if (fkt == 0x400 || fkt == 0x512 || fkt == 0x513) {
-        g_wheel_list = now + WHEEL_LIST_MS;
+        if (data[0] != 0 && data[0] != 0xff) {   /* pressed: the list opens */
+            g_wheel_open = fkt == 0x400 ? WHEEL_PHONE_MS : fkt == 0x513 ? WHEEL_MODE_MS : WHEEL_VOICE_MS;
+            g_wheel_list = now + g_wheel_open;
+        } else if (fkt == 0x400 && now < g_wheel_list) {   /* the phone key held: the car counts from its release */
+            g_wheel_list = now + g_wheel_open;
+        }
         return;
     }
     if (fkt == 0xc31) {   /* the wheel pressed: iDrive's */
         if (now < g_wheel_list)
-            g_wheel_list = now + WHEEL_LIST_MS;
+            g_wheel_list = now + g_wheel_open;
         return;
     }
     if (fkt != 0xc30 || data[0] == 0x7f || data[0] == 0xff)
         return;
     moving = g_wheel_step && now - g_wheel_step < WHEEL_STILL_MS;
     g_wheel_step = now;
-    if (now < g_wheel_list) {
-        g_wheel_list = now + WHEEL_LIST_MS;
+    if (airplay_in_call()) {   /* the call's list */
+        g_wheel_open = WHEEL_CALL_MS;
+        g_wheel_list = now + WHEEL_CALL_MS;
         return;
     }
-    if (moving || airplay_in_call() || !source_held(0))
+    if (now < g_wheel_list) {
+        g_wheel_list = now + g_wheel_open;
+        return;
+    }
+    if (moving || now < g_wheel_list + WHEEL_MARGIN_MS || !source_held(0))
         return;
     key = data[0] < 0x7f ? 87 : 88;   /* next, previous (cp_input.c's media keys) */
     snprintf(l, sizeof(l), "K %d 1", key);

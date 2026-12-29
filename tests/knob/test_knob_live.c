@@ -277,6 +277,25 @@ int main(void)
                 usleep(450000);
                 msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
                 check(nlines == 0, "wheel: after the phone button it scrolls the car's list: nothing");
+                /* tried again and again: the phone's list closes 4 s after the last turn inside it, and a turn that
+                 * finds it closed does not keep it open */
+                usleep(3200000);
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                check(nlines == 0, "wheel: 3.2 s later the list is still open: nothing");
+                usleep(4200000);
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                check(nlines == 0, "wheel: just as the list closes: still no track");
+                usleep(600000);
+                msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                check(nlines == 2 && has("K 87 1"), "wheel: the list closed: next again");
+                {   /* MODE's list: 10 s; its release opens nothing */
+                    static const unsigned char up[] = {0};
+                    usleep(450000);
+                    nlines = 0;
+                    msg2(0x15, 0x02, 0x513, 0xc, up, 1);
+                    msg2(0x15, 0x02, 0xc30, 0xc, n1, 1);
+                    check(nlines == 2, "wheel: a button's release alone opens no list");
+                }
             }
             knob_stop();
         }

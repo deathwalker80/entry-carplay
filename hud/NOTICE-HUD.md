@@ -6,12 +6,13 @@ GPL-3.0-only licence. It draws CarPlay's route guidance (arrow, distance, street
 it the iPhone's route guidance messages over UDP on `127.0.0.1:42043`. It runs only when the HUD box was ticked in
 Entry Plus (the file `/var/local/data/EntryCarPlay/hud`).
 
-It is built by `hud/build.sh` from its authors' sources, unchanged except for zukica's patch:
+It is built by `hud/build.sh` from its authors' sources, unchanged except for the two patches in the last two rows:
 
 | What | Source | Commit |
 |---|---|---|
 | The forwarder | https://github.com/Stratosphere08/entryevo-entrynav2-carplay-HUD | `a831050f47dcedabeaeca2084508088838c9c587` |
 | The iAP2 route guidance parser (`rgd/iap2_rgd.c`) | https://github.com/nivanikov/EntryNav2-CarPlay-Cluster | `ffee205de7e48e8f72d490932660980b35f077a2` |
+| Fix for a 15 s freeze in the middle of a route and for arrows left on arrival (`hud/freeze-arrival.patch`) | https://github.com/Stratosphere08/entryevo-entrynav2-carplay-HUD (two source files of one later commit) | `5bf5d1a` |
 | UDP 42043 input and a 256 KB log cap (`hud/udp-42043-input.patch`) | https://github.com/zukica/Entrynav2-wired-carplay-no-wifi-port (`patches/hud-forwarder/`) | `bb5a4e20229e118014ace36c5fea8f11e34dfcf7` |
 
 ## Licence
