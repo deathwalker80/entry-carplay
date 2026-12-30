@@ -40,6 +40,16 @@ int source_held(int w) { return want_at[w] && ms_now() - want_at[w] > 300 && !(w
 int source_taken(int w) { return w == 0 && taken0 && want_at[0]; }
 int source_refused(int w) { return (w == 0 && refused0 && want_at[0]) || (w == 1 && refuse_prompts && want_at[1]) || (w == 2 && refuse_siri && want_at[2]); }
 void airplay_audio_taken(void) { ++told; }
+static volatile int car_muted, pauses, plays, calling;
+int airplay_in_call(void) { return calling; }
+int source_muted(void) { return car_muted; }
+void input_line(const char* l)
+{
+    if (!strcmp(l, "K 127 1"))
+        ++pauses;
+    else if (!strcmp(l, "K 126 1"))
+        ++plays;
+}
 
 struct fake_out { char name[32]; unsigned long long frames, crossings, loud; int peak; unsigned rate, ch, opens; };
 static struct fake_out* outs;
@@ -164,6 +174,54 @@ static void silent_prompt(void)
         audio_stream_close(100);
         usleep(2000000);
     }
+}
+
+/* the car muted while the music sounds: the iPhone paused, and played on once the sound is back */
+static void mute_pause(void)
+{
+    unsigned short dp, cp;
+    check(audio_stream_open(100, "media", 1ull << 15, 10, KEY, &dp, &cp) == 0, "music again, for the mute");
+    car_muted = 1;   /* muted before the music came */
+    usleep(200000);
+    send_tone(dp, 48000, 2, 1000, 0.5, 3.0);
+    check(!pauses, "muted before the music: nothing");
+    car_muted = 0;
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.5);
+    car_muted = 1;
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.3);
+    check(pauses == 1 && !plays, "muted while the music sounds: pause, once");
+    send_tone(dp, 48000, 2, 1000, 0.0, 1.5);   /* the iPhone paused */
+    car_muted = 0;
+    send_tone(dp, 48000, 2, 1000, 0.0, 0.3);
+    check(plays == 1, "unmuted: play, once");
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.5);
+    car_muted = 1;
+    send_tone(dp, 48000, 2, 1000, 0.0, 1.5);
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.5);   /* play pressed in CarPlay while muted */
+    car_muted = 0;
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.3);
+    check(pauses == 2 && plays == 1, "played again by the driver while muted: no play at the end");
+    car_muted = 1;
+    send_tone(dp, 48000, 2, 1000, 0.5, 3.5);   /* a phone that did not pause */
+    car_muted = 0;
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.3);
+    check(pauses == 3 && plays == 1, "the music never stopped: no play at the end");
+    send_tone(dp, 48000, 2, 1000, 0.0, 1.5);   /* paused by the driver */
+    car_muted = 1;
+    send_tone(dp, 48000, 2, 1000, 0.0, 0.5);
+    car_muted = 0;
+    send_tone(dp, 48000, 2, 1000, 0.0, 0.3);
+    check(pauses == 3 && plays == 1, "muted while already paused: nothing");
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.5);
+    calling = 1;   /* a phone call: the mute is the call's business */
+    car_muted = 1;
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.3);
+    car_muted = 0;
+    calling = 0;
+    send_tone(dp, 48000, 2, 1000, 0.5, 0.3);
+    check(pauses == 3 && plays == 1, "muted during a call: nothing");
+    audio_stream_close(100);
+    usleep(2000000);
 }
 
 /* Siri asked back while its route still holds the microphone: the route goes as soon as the voice is over */
@@ -311,6 +369,7 @@ int main(int argc, char** argv)
         check(want_at[0] && wants[0] == w + 1, "the music sounds again: 0x315 asked again");
     }
     silent_prompt();
+    mute_pause();
     audio_stop();
     check(stops == 1 && !want_at[0], "audio off: the music's route given back, the source stopped");
     if (!fails)

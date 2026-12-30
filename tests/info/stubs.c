@@ -13,6 +13,7 @@ void volume_bar_hide(void) {}
 void knob_start(void) {}
 void knob_stop(void) {}
 int source_held(int which) { (void)which; return 0; }
+int source_muted(void) { return 0; }
 int source_taken(int which) { (void)which; return 0; }
 int source_refused(int which) { (void)which; return 0; }
 void source_want(int which, int on) { (void)which; (void)on; }

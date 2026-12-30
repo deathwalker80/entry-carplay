@@ -141,6 +141,7 @@ static struct {
     uint16_t table[MAX_TABLE], before[MAX_TABLE];
     int ntable, nbefore;
     unsigned table_gen;                  /* tables received */
+    volatile int muted;                  /* 0x008 in the last table: read by the sound's thread */
     uint16_t previous;                   /* the source 0x315 took the place of; 0 unknown */
     uint16_t with315[MAX_TABLE];         /* the last table listing 0x315 while held */
     int nwith315;
@@ -533,7 +534,14 @@ static void on_table(const uint8_t* d, unsigned n, long long now)
         snprintf(list + strlen(list), sizeof(list) - strlen(list), " %03x", S.table[S.ntable - 1]);
     }
     ++S.table_gen;
-    slog("ConnectionMaster table:%s", S.ntable ? list : " empty");
+    S.muted = listed(S.table, S.ntable, 0x008);   /* set once, the list whole */
+    {   /* read every second while the music has the speakers: logged when it changes */
+        static char logged[sizeof(list)];
+        if (S.table_gen == 1 || strcmp(logged, list)) {
+            memcpy(logged, list, sizeof(list));
+            slog("ConnectionMaster table:%s", S.ntable ? list : " empty");
+        }
+    }
     for (k = 0; k < ROUTES; ++k) {
         struct route* r = &S.route[k];
         const int in = listed(S.table, S.ntable, CONN[k]);
@@ -768,6 +776,13 @@ void source_want(int which, int on)
 int source_held(int which)
 {
     return which >= 0 && which < ROUTES && S.held[which];
+}
+
+/* iDrive's mute is a connection of its own, 0x008, beside the music's in ConnectionMaster's table while the car is muted
+ * (seen in cars' logs by Jiraiya43, EntryNav2 Android Auto 1.2.0-rc.11; the fact only, no code of his) */
+int source_muted(void)
+{
+    return S.muted;
 }
 
 int source_taken(int which)

@@ -593,13 +593,57 @@ static void fifo_pump(void)
 static struct alsa_out g_alsa_o;
 static int g_alsa;
 
+/* The car muted (the audio knob) while CarPlay's music sounds: the iPhone paused, as iDrive pauses its own Bluetooth
+ * music, and played again once the sound is back, only when the mute is what paused it. The music going on after the
+ * pause key, or sounding again while muted (the driver's play), a call or another source: left as it is.
+ * Returns the media key to send: 127 pause, 126 play, 0 none. Under g_m */
+#define MUTE_HELD_MS 2000     /* 0x315 held this long: a car muted before the music came is left alone */
+#define MUTE_ANSWER_MS 3000   /* the music silent this soon after the pause key, else it was not paused */
+
+static int mute_key(long long now)
+{
+    static long long held_at, sent_at;
+    static int was_muted, paused;   /* paused: 1 the key sent, 2 the music went silent */
+    const long long loud = g_q[Q_MEDIA].last_loud;
+    const int muted = source_muted();
+    const int edge = muted && !was_muted;
+    was_muted = muted;
+    if (!source_held(0) || airplay_in_call()) {
+        held_at = 0;
+        paused = 0;
+        return 0;
+    }
+    if (!held_at)
+        held_at = now;
+    if (!muted) {
+        if (!paused)
+            return 0;
+        paused = 0;
+        return 126;
+    }
+    if (edge && !paused && now - held_at >= MUTE_HELD_MS && loud && now - loud < 1000) {
+        paused = 1;
+        sent_at = now;
+        return 127;
+    }
+    if (paused == 1) {
+        if (now - loud > 500)
+            paused = 2;
+        else if (now - sent_at > MUTE_ANSWER_MS)
+            paused = 0;
+    } else if (paused == 2 && now - loud < 300) {
+        paused = 0;
+    }
+    return 0;
+}
+
 static void alsa_pump(void)
 {
     static short b[2 * RATE / 100];   /* 10 ms */
     const long long now = ms_now();
     const unsigned frames = g_qrate / 100;
     long long last;
-    int pending;
+    int pending, key = 0;
     pthread_mutex_lock(&g_m);
     pending = g_q[Q_MEDIA].count || (!g_own[Q_PROMPT] && g_q[Q_PROMPT].count) || (!g_own[Q_SPEECH] && g_q[Q_SPEECH].count);
     last = g_q[Q_MEDIA].last_in > g_q[Q_PROMPT].last_in ? g_q[Q_MEDIA].last_in : g_q[Q_PROMPT].last_in;
@@ -661,8 +705,15 @@ static void alsa_pump(void)
         }
         if (g_audio_stop)
             wanted = 0;
+        key = mute_key(now);
     }
     pthread_mutex_unlock(&g_m);
+    if (key) {
+        char l[16];
+        say("audio: the car %s: %s to the iPhone", key == 127 ? "muted" : "unmuted", key == 127 ? "pause" : "play");
+        snprintf(l, sizeof(l), "K %d 1", key);
+        input_line(l);
+    }
     if (g_car && !source_held(0)) {
         if (g_alsa_o.pcm)
             alsa_out_close(&g_alsa_o);

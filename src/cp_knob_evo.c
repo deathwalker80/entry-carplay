@@ -797,7 +797,8 @@ static void* knob_thread(void* arg)
             say("knob: push held 2 s: CarPlay back");
             queue("SHOW");
         }
-        if (ms_now() - table_at >= 5000) {
+        /* every second while CarPlay has the speakers: the car's mute shows there */
+        if (ms_now() - table_at >= (source_held(0) ? 1000 : 5000)) {
             static const uint8_t whole[2] = {0, 0};
             table_at = ms_now();
             get_fb(FB_CONNECTION_MASTER, 0x00, 0xc03, whole, 2);
