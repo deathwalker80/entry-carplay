@@ -29,7 +29,8 @@ void postRunnable(bmw::PluginApp*, AppRunnable&, unsigned) {}
 void addAction(bmw::PluginApp*, unsigned, ActionStub) {}
 void addStateHandler(bmw::PluginApp*, unsigned, unsigned, ActionStub) {}
 void addCdsHandler(bmw::PluginApp*, const char*, CdsStub) {}
-bool parcelBool(const bmw::Parcel&) { return false; }
+bool g_parcel = false;
+bool parcelBool(const bmw::Parcel&) { return g_parcel; }
 void narrow(const bmw::BasicString<unsigned short>& v, char* text, size_t cap) {
     size_t n = 0;
     for (; v.raw()[n] && n < cap - 1; ++n) {
@@ -62,6 +63,11 @@ void cds(bool (*handler)(void*, const bmw::BasicString<unsigned short>&), const 
 }
 void gear(const char* g) { cds(&onGearChanged, g); }
 void speed(const char* kmh) { cds(&onSpeedChanged, std::string("{\"speedActual\":") + kmh + "}"); }
+void screen(const char* n) { cds(&onScreenChanged, std::string("{\"graphicalContext\":{\"visibleContext\":") + n + "}}"); }
+void blank(bool on) {
+    g_parcel = on;
+    onBlankVisible(nullptr, *reinterpret_cast<const bmw::Parcel*>(g_storage));
+}
 void session(bool on) {  // a session reads the FIFO, or none does
     if (g_fifo >= 0) {
         close(g_fifo);
@@ -85,6 +91,9 @@ void fresh(bool withSession) {
     session(false);
     g_gear = -1000;
     g_reverse = false;
+    g_viewClosed = false;
+    g_screen = -1000;
+    g_blankVisible = false;
     g_lastState[0] = '\0';
     session(withSession);
     state(withSession ? "shown" : "idle");
@@ -143,6 +152,62 @@ int run() {
     expect("into R", "reverse ");
     state("shown");
     expect("shown again in R", "reverse ");
+
+    puts("PDC button: the view closed by hand out of R, standing (screen 693)");
+    fresh(true);
+    gear("2");
+    screen("692");
+    state("hidden");
+    expect("into R", "reverse ");
+    screen("693");
+    expect("693 in R: the camera first", "");
+    screen("692");
+    gear("1");
+    expect("D, view still open", "");
+    screen("693");
+    expect("view closed", "drive ");
+    screen("50");
+    expect("once only", "");
+
+    puts("PDC button while still in R, then D");
+    fresh(true);
+    gear("2");
+    screen("692");
+    screen("693");
+    expect("into R", "reverse ");
+    gear("1");
+    expect("out of R", "drive ");
+
+    puts("R again after a closed view forgets it");
+    fresh(true);
+    gear("2");
+    screen("693");
+    gear("2");
+    screen("692");
+    expect("into R", "reverse ");
+    gear("1");
+    expect("view open again", "");
+
+    puts("the blank page on the screen again");
+    fresh(true);
+    blank(true);
+    gear("2");
+    blank(false);
+    expect("into R", "reverse ");
+    blank(true);
+    expect("still in R", "");
+    blank(false);
+    gear("1");
+    expect("D, camera still up", "");
+    blank(true);
+    expect("back on the blank page", "drive ");
+
+    puts("no reverse: PDC view in D changes nothing");
+    fresh(true);
+    screen("692");
+    screen("693");
+    blank(true);
+    expect("nothing sent", "");
 
     session(false);
     unlink(contract::kControl);

@@ -51,6 +51,7 @@ controller, no Wi-Fi), with an iPhone over the USB cable:
 | When Siri is asked back and the microphone is still busy, its route is given back as soon as the voice has been played (0.2.4, idea from Jiraiya43's Android Auto) | tested on a PC only: **not tried yet** on a bench or in a car |
 | A broken length in a video frame can no longer run past the frame (0.2.4) | tested on a PC only: **not tried yet** on a bench or in a car |
 | The car muted with the audio knob pauses the iPhone's music, and it plays again when the sound is back (0.2.5) | tested on a PC only: **not tried yet** on a bench or in a car |
+| Closing the camera / PDC view with the PDC button brings CarPlay back once out of R, instead of leaving an empty screen (0.2.6, issue #7) | tested on a PC only: **not tried yet** on a bench or in a car |
 | MINI: the picture inside the round bezel, as the factory's (711 of 800 px, 1180 of 1280) | **not tried yet** (no MINI EntryEvo here); in 0.1.12 the bezel never reached the picture (the helper process that shows it did not get the margin), fixed |
 
 ### In a car

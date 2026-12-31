@@ -486,6 +486,22 @@ const int kReverseGear = 2;
 const int kBackKmh = 12;
 int g_gear = -1000;
 bool g_reverse = false;  // CarPlay told "reverse" and not yet "drive"
+// The camera / PDC view can also be closed by hand, with the PDC button: iDrive then stays on the blank page under
+// CarPlay, which would wait for 12 km/h and leave the screen empty (issue #7). Two signs of the view closing: iDrive's
+// screen 693 (the parking view closing, seen by oguzkarcan's EntryNav2-CarPlay) and our blank page on the screen again.
+// Never in R: the camera comes first.
+const int kParkViewScreen = 692;
+const int kParkViewClosingScreen = 693;
+bool g_viewClosed = false;  // 693 since the last R or 692
+void carPlayBackIfViewClosed(const char* why) {
+    if (!g_reverse || g_gear == kReverseGear) {
+        return;
+    }
+    alog("%s: the camera / PDC view is closed -> CarPlay back", why);
+    g_reverse = false;
+    g_viewClosed = false;
+    sendCommand("drive");
+}
 bool onGearChanged(void*, const bmw::BasicString<unsigned short>& value) {
     try {
         char text[64];
@@ -506,7 +522,10 @@ bool onGearChanged(void*, const bmw::BasicString<unsigned short>& value) {
         // back meanwhile (the controller held 2 s, which this app does not see); told twice, the service keeps it hidden
         if (gear == kReverseGear) {
             g_reverse = true;
+            g_viewClosed = false;
             sendCommand("reverse");
+        } else if (gear >= 0 && g_viewClosed) {
+            carPlayBackIfViewClosed("out of reverse");  // closed with the PDC button while still in R
         }
     } catch (abi::__forced_unwind&) {
         throw;
@@ -581,6 +600,12 @@ bool onScreenChanged(void*, const bmw::BasicString<unsigned short>& value) {
             g_ringing = false;
             sendCommand("ring-end");
         }
+        if (screen == kParkViewScreen) {
+            g_viewClosed = false;
+        } else if (screen == kParkViewClosingScreen && g_reverse) {
+            g_viewClosed = true;
+            carPlayBackIfViewClosed("screen 693");
+        }
     } catch (abi::__forced_unwind&) {
         throw;
     } catch (...) {
@@ -591,8 +616,12 @@ bool onScreenChanged(void*, const bmw::BasicString<unsigned short>& value) {
 
 bool onBlankVisible(void*, const bmw::Parcel& p) {
     try {
+        const bool was = g_blankVisible;
         g_blankVisible = parcelBool(p);
         alog("blank page %s", g_blankVisible ? "visible" : "hidden");
+        if (g_blankVisible && !was) {
+            carPlayBackIfViewClosed("blank page on the screen again");
+        }
     } catch (abi::__forced_unwind&) {
         throw;
     } catch (...) {
@@ -794,6 +823,7 @@ void destroyApp(void* app) {
             g_copyText = 0;
             g_gear = -1000;
             g_reverse = false;
+            g_viewClosed = false;
             g_screen = -1000;
             g_ringing = false;
         }
